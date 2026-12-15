@@ -20,7 +20,9 @@ export const shortDate = s => `${+s.slice(5, 7)}/${+s.slice(8)}`;
 export const weekdayOf = s => toDate(s).getDay();
 export const money = n => (n < 0 ? '-' : '') + 'NT$' + Math.abs(n).toLocaleString('en-US');
 
+export const billText = s => s.billing === 'per' ? '按月結算' : s.payWhen === 'after' ? '每期上完再繳' : '每期先繳';
 export const fullName = s => s.name + (s.enName ? ` / ${s.enName}` : '');
+export const timeText = (t, short) => t || (short ? '未定' : '時間未定');
 export const unitText = u => u === 0.5 ? '半堂' : `${u} 堂`;
 
 export const emptyState = () => ({
@@ -32,7 +34,7 @@ export const emptyState = () => ({
 
 const idOk = x => typeof x === 'string' && /^\w+$/.test(x);
 const dateOk = x => typeof x === 'string' && /^\d{4}-\d\d-\d\d$/.test(x);
-const timeOk = x => typeof x === 'string' && /^\d\d:\d\d$/.test(x);
+const timeOk = x => typeof x === 'string' && /^(\d\d:\d\d)?$/.test(x); // 空字串＝時間未定
 const isObj = x => !!x && typeof x === 'object' && !Array.isArray(x);
 
 export const isState = s => isObj(s) && [1, 2].includes(s.version) && Array.isArray(s.students) && Array.isArray(s.lessons)
@@ -46,7 +48,10 @@ export const isState = s => isObj(s) && [1, 2].includes(s.version) && Array.isAr
 // 舊版資料補上新欄位
 export function upgrade(s) {
   s.settings = { ...emptyState().settings, ...s.settings };
-  for (const x of s.students) x.units ??= 1;
+  for (const x of s.students) {
+    x.units ??= 1;
+    if (x.billing === 'package') { x.payWhen ??= 'before'; x.fee ??= Math.round((x.packageFee || 0) / (x.packageSize || 1)); }
+  }
   for (const x of s.lessons) x.units ??= 1;
   s.version = 2;
   return s;
@@ -56,6 +61,13 @@ export function upgrade(s) {
 export function family(state, sid) {
   const s = state.students.find(x => x.id === sid);
   return s?.familyId ? state.students.filter(x => x.familyId === s.familyId) : s ? [s] : [];
+}
+
+// 學生頁搜尋：含已結束的學生
+export function searchStudents(state, text) {
+  const q = text.trim().toLowerCase();
+  return q ? state.students.filter(s => ['name', 'enName', 'parentName', 'phone', 'school', 'level', 'notes']
+    .some(k => String(s[k] ?? '').toLowerCase().includes(q))) : [];
 }
 
 export function findStudents(state, text) {
@@ -84,7 +96,8 @@ export const isCharged = l => l.status !== 'planned' && l.status !== 'moved' && 
 
 export const sumUnits = ls => ls.reduce((n, l) => n + (l.units ?? 1), 0);
 
-const byTime = (a, b) => (a.date + a.time).localeCompare(b.date + b.time);
+const tkey = x => x.date + (x.time || '~');
+const byTime = (a, b) => tkey(a) < tkey(b) ? -1 : tkey(a) > tkey(b) ? 1 : 0; // 時間未定排在當天最後
 
 export function unrecorded(state, date) {
   const wd = weekdayOf(date), out = [];
@@ -187,11 +200,21 @@ export function perBill(state, student, month) {
     changed: !!bill.notifiedAt && bill.notifiedAmount !== amount };
 }
 
+// 每期 N 堂：先繳（剩幾堂時提醒續繳）或上完再繳（上滿一期就收）。兩種都用「已繳堂數－已上堂數」計算。
 export function packageNotice(state, student, month) {
-  const all = lessonsOf(state, student.id).filter(l => l.billing === 'package' && l.status !== 'planned' && monthOf(l.date) === month);
-  const left = remaining(state, student.id);
-  return { type: 'package', student, month, all, charged: all.filter(isCharged), left,
-    needRenew: student.billing === 'package' && !student.archived && left <= (student.remindAt ?? 1),
+  const mine = lessonsOf(state, student.id).filter(l => l.billing === 'package' && l.status !== 'planned');
+  const all = mine.filter(l => monthOf(l.date) === month);
+  const left = remaining(state, student.id), size = student.packageSize || 10, fee = student.packageFee || 0;
+  const after = student.billing === 'package' && student.payWhen === 'after', on = student.billing === 'package' && !student.archived;
+  const owed = Math.max(0, -left), periods = after ? Math.floor(owed / size + 1e-9) : 0;
+  // 還沒繳費的課：扣掉已繳的堂數後剩下的；billed 是這次要收的那幾期
+  let paid = left + sumUnits(mine.filter(isCharged)), n = 0;
+  const unpaid = mine.filter(isCharged).filter(l => (paid -= l.units ?? 1) < -1e-9);
+  const billed = unpaid.filter(l => (n += l.units ?? 1) <= periods * size + 1e-9);
+  return { type: 'package', student, month, all, charged: all.filter(isCharged), left, after, size, owed, periods, unpaid, billed,
+    progress: owed - periods * size,
+    needRenew: on && (after ? periods > 0 : left <= (student.remindAt ?? 1)),
+    renewLessons: after ? periods * size : size, renewAmount: after ? periods * fee : fee,
     bill: state.bills[billKey(student.id, month, 'package')] || {} };
 }
 
@@ -236,7 +259,7 @@ export function feeGroups(state, month) {
     // 收款項目：按堂的應繳（溢收為負數，會抵扣），加上需要續繳的預繳
     g.items = g.members.flatMap(m => [
       m.per?.due && { student: m.student, type: 'per', amount: m.per.due },
-      m.pkg?.needRenew && { student: m.student, type: 'renew', amount: m.student.packageFee, lessons: m.student.packageSize },
+      m.pkg?.needRenew && { student: m.student, type: 'renew', amount: m.pkg.renewAmount, lessons: m.pkg.renewLessons, after: m.pkg.after },
     ].filter(Boolean));
     g.due = g.items.reduce((n, x) => n + x.amount, 0);
     g.changed = bs.some(b => b.changed);
@@ -273,19 +296,24 @@ export function notice(state, g) {
       if (per.adjust) notes.push(`${per.bill.adjustNote || '調整'}：${money(per.adjust)}`);
       if (per.paid) notes.push(`已繳：${money(per.paid)}`);
     }
-    if (pkg) {
+    if (pkg?.after) {
+      if (pkg.needRenew) calc.push(`${pkg.renewLessons} 堂（${pkg.periods > 1 ? `${pkg.periods} 期` : '1 期'}）：${money(pkg.renewAmount)}`);
+      if (pkg.progress > 0 || !pkg.needRenew) notes.push(`${pkg.needRenew ? '下一期' : '本期'}已上 ${+pkg.progress.toFixed(1)}／${pkg.size} 堂`);
+    } else if (pkg) {
       if (pkg.charged.length) notes.push(`本月扣 ${unitText(sumUnits(pkg.charged))}`);
       notes.push(pkg.left < 0 ? `預繳已用完，超上 ${unitText(-pkg.left)}` : `目前剩餘 ${unitText(pkg.left)}`);
-      if (pkg.needRenew) notes.push(`續繳下一期 ${s.packageSize} 堂：${money(s.packageFee)}`);
+      if (pkg.needRenew) notes.push(`續繳下一期 ${pkg.size} 堂：${money(pkg.renewAmount)}`);
     }
-    const amount = (per?.due || 0) + (pkg?.needRenew ? s.packageFee : 0);
+    const amount = (per?.due || 0) + (pkg?.needRenew ? pkg.renewAmount : 0);
     const feeText = amount < 0 ? `溢收 ${money(-amount)}` : amount ? money(amount)
-      : per?.paid ? '已繳清' : pkg ? `剩 ${unitText(pkg.left)}` : money(0);
-    return { name: fullName(s), dates: all.filter(isCharged).map(lessonLabel), calc, notes, amount, feeText };
+      : per?.paid ? '已繳清' : pkg?.after ? `已上 ${+pkg.progress.toFixed(1)}／${pkg.size}` : pkg ? `剩 ${unitText(pkg.left)}` : money(0);
+    // 上完再繳：列出這次收費的那幾堂（可能跨月）；其他列出本月計費的課
+    const shown = [...(per?.charged || []), ...(pkg?.after ? (pkg.needRenew ? pkg.billed : []) : pkg?.charged || [])].sort(byTime);
+    return { name: fullName(s), dates: shown.map(lessonLabel), calc, notes, amount, feeText };
   });
   const total = rows.reduce((n, r) => n + r.amount, 0);
   return {
-    studio: st.studioName, title: `${monthLabel(month)}鋼琴課學費`, greet: `${g.parentName || '家長'}您好`, rows, total,
+    studio: st.studioName, title: g.members.every(m => !m.per && m.pkg?.after) ? '鋼琴課學費' : `${monthLabel(month)}鋼琴課學費`, greet: `${g.parentName || '家長'}您好`, rows, total,
     totalText: total < 0 ? `溢收 ${money(-total)}` : money(total),
     pay: total > 0 ? st.payInfo : '', closing: [st.closing, st.teacherName].filter(Boolean).join('\n'),
   };

@@ -57,19 +57,19 @@ export function sheets(state) {
   const by = id => state.students.find(s => s.id === id);
   const students = state.students.map(s => [s.name, s.enName, s.parentName, s.phone,
     C.family(state, s.id).filter(f => f !== s).map(f => f.name).join('、'), day(s.birthday), day(s.startDate), s.school, s.level,
-    s.slots.map(t => `週${C.WEEK[t.weekday]} ${t.time}`).join('、'), C.unitText(s.units ?? 1), s.billing === 'per' ? '按堂' : '預繳',
-    s.billing === 'per' ? s.fee : '', s.billing === 'per' ? C.feeFor(s, 0.5) : '', s.billing === 'package' ? s.packageSize : '', s.billing === 'package' ? s.packageFee : '',
+    s.slots.map(t => `週${C.WEEK[t.weekday]} ${C.timeText(t.time)}`).join('、'), C.unitText(s.units ?? 1), C.billText(s),
+    s.fee ?? '', s.billing === 'per' ? C.feeFor(s, 0.5) : '', s.billing === 'package' ? s.packageSize : '', s.billing === 'package' ? s.packageFee : '',
     s.billing === 'package' ? C.remaining(state, s.id) : '', s.archived ? '已結束' : '上課中', s.notes]);
   const lessons = state.lessons.filter(l => by(l.studentId)).sort((a, b) => (a.date + a.time).localeCompare(b.date + b.time)).map(l => [
-    day(l.date), C.WEEK[C.weekdayOf(l.date)], l.time, by(l.studentId).name, C.STATUS[l.status], C.unitText(l.units ?? 1),
-    l.billing === 'per' ? '按堂' : '預繳', C.isCharged(l) ? '是' : '否', l.billing === 'per' ? (C.isCharged(l) ? l.fee : 0) : '', l.progress, l.homework, l.nextNote]);
+    day(l.date), C.WEEK[C.weekdayOf(l.date)], C.timeText(l.time), by(l.studentId).name, C.STATUS[l.status], C.unitText(l.units ?? 1),
+    l.billing === 'per' ? '按月' : '每期', C.isCharged(l) ? '是' : '否', l.billing === 'per' ? (C.isCharged(l) ? l.fee : 0) : '', l.progress, l.homework, l.nextNote]);
   const months = [...new Set([...state.lessons.map(l => C.monthOf(l.date)), ...state.purchases.map(p => C.monthOf(p.date)), ...Object.keys(state.bills).map(k => k.split('|')[1])])].sort();
   const fees = months.flatMap(m => {
     const t = C.settle(state, m);
     return [
       ...t.per.map(b => [m, b.student.name, '按堂', C.sumUnits(b.charged), b.amount - b.adjust, b.adjust, b.bill.adjustNote, b.amount, b.paid, b.due, day(b.bill.notifiedAt), b.paid ? day(b.bill.paidAt) : '']),
-      ...t.pkg.filter(p => p.charged.length).map(p => [m, p.student.name, '預繳扣堂', C.sumUnits(p.charged), '', '', '', '', '', '', day(p.bill.notifiedAt), '']),
-      ...state.purchases.filter(p => by(p.studentId) && C.monthOf(p.date) === m).map(p => [m, by(p.studentId).name, p.opening ? '期初剩餘' : '預繳續繳', p.lessons, p.amount, '', '', p.amount, p.amount, 0, '', day(p.date)]),
+      ...t.pkg.filter(p => p.charged.length).map(p => [m, p.student.name, '每期扣堂', C.sumUnits(p.charged), '', '', '', '', '', '', day(p.bill.notifiedAt), '']),
+      ...state.purchases.filter(p => by(p.studentId) && C.monthOf(p.date) === m).map(p => [m, by(p.studentId).name, p.opening ? '期初剩餘' : '每期繳費', p.lessons, p.amount, '', '', p.amount, p.amount, 0, '', day(p.date)]),
     ];
   });
   const widths = { 備註: 30, 學習狀況: 36, 作業: 26, 下次提醒: 30, 固定時段: 22, 家人: 18, 星期: 6, 時間: 8, 調整說明: 16 };

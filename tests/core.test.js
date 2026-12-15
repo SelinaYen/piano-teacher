@@ -231,3 +231,36 @@ test('清除過去的固定課紀錄會回到曠課，其他直接刪除', () =>
   C.clearLesson(s, a, '2026-11-25'); C.clearLesson(s, b, '2026-11-25');
   assert.deepEqual(s.lessons, [a]); assert.equal(a.status, 'absent');
 });
+
+test('每期上完再繳：上滿一期才收，列出那幾堂，收款後歸零', () => {
+  const s = mk(), b = s.students[1];
+  Object.assign(b, { payWhen: 'after', packageSize: 3, fee: 1000, packageFee: 3000 });
+  add(s, 'b', '2026-11-03', 'present'); add(s, 'b', '2026-11-10', 'leave'); add(s, 'b', '2026-11-17', 'present', { units: 0.5 });
+  let p = C.packageNotice(s, b, '2026-11');
+  assert.equal(p.needRenew, false); assert.equal(p.progress, 1.5);
+  assert.match(msg(s, 'b', '2026-11'), /本期已上 1.5／3 堂/);
+  add(s, 'b', '2026-11-24', 'absent'); add(s, 'b', '2026-12-01', 'present'); add(s, 'b', '2026-12-08', 'present');
+  p = C.packageNotice(s, b, '2026-12');
+  assert.equal(p.periods, 1); assert.equal(p.renewAmount, 3000); assert.equal(p.progress, 1.5);
+  assert.deepEqual(p.billed.map(l => l.date), ['2026-11-03', '2026-11-17', '2026-11-24']);
+  const m = msg(s, 'b', '2026-12');
+  assert.match(m, /11\/3、11\/17（半）、11\/24（曠課）/); assert.match(m, /3 堂（1 期）：NT\$3,000/); assert.match(m, /下一期已上 1.5／3 堂/);
+  assert.match(m, /應繳合計：NT\$3,000/);
+  const g = C.feeGroups(s, '2026-12').find(x => x.key === 'b');
+  assert.deepEqual(g.items.map(x => [x.type, x.amount, x.lessons]), [['renew', 3000, 3]]);
+  s.purchases.push({ id: 'q', studentId: 'b', lessons: 3, amount: 3000, date: '2026-12-09' });
+  p = C.packageNotice(s, b, '2026-12');
+  assert.equal(p.needRenew, false); assert.deepEqual(p.unpaid.map(l => l.date), ['2026-12-01', '2026-12-08']);
+});
+
+test('舊的預繳學生升級後仍是先繳；時間未定排在最後；搜尋含已結束學生', () => {
+  const s = mk(); s.version = 1; s.students[1].packageFee = 3000; s.students[1].packageSize = 4;
+  const n = C.upgrade(s);
+  assert.equal(n.students[1].payWhen, 'before'); assert.equal(n.students[1].fee, 750);
+  n.students[0].slots.push({ id: 'sx', weekday: 3, time: '', from: '2026-11-01' });
+  assert.deepEqual(C.dayItems(n, '2026-11-04').map(x => x.time), ['16:00', '']);
+  assert.ok(C.isState(JSON.parse(JSON.stringify(n))));
+  Object.assign(n.students[0], { archived: true, level: '拜爾 下冊', parentName: '王媽媽' });
+  assert.deepEqual(C.searchStudents(n, '拜爾').map(x => x.id), ['a']);
+  assert.deepEqual(C.searchStudents(n, '王媽').map(x => x.id), ['a']);
+});

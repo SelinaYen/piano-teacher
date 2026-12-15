@@ -2,9 +2,11 @@
 const FONT = 'system-ui,-apple-system,"PingFang TC","Noto Sans TC",sans-serif';
 
 export function drawNotice(n, c) {
-  const W = 1080, M = 48, T = W - M * 2, PAD = 22, col = [M, M + 250, M + T - 205];
+  const W = 1080, M = 48, T = W - M * 2, PAD = 22;
   const cv = document.createElement('canvas'), g = cv.getContext('2d');
   const font = (size, bold) => { g.font = `${bold ? 700 : 400} ${size}px ${FONT}`; };
+  font(34, true); // 學費欄依最長的金額加寬
+  const FW = Math.min(320, Math.max(205, ...n.rows.map(r => g.measureText(r.feeText).width + PAD * 2 + 4))), col = [M, M + 250, M + T - FW];
   // 依寬度換行；sep 有值時只在分隔處斷行
   const wrap = (text, w, sep) => text.split('\n').flatMap(line => {
     const parts = sep ? line.split(sep).map((x, i, a) => x + (i < a.length - 1 ? sep : '')) : [...line];
@@ -31,7 +33,7 @@ export function drawNotice(n, c) {
     y += 66;
     for (const r of n.rows) {
       font(34, true);
-      const names = wrap(r.name, 250 - PAD * 2 + 10), fees = wrap(r.feeText, 205 - PAD);
+      const names = wrap(r.name, 250 - PAD * 2 + 10), fees = wrap(r.feeText, FW - PAD);
       font(34); const ds = wrap(r.dates.join('、') || '本月沒有上課', col[2] - col[1] - PAD, '、');
       font(27); const notes = r.notes.flatMap(x => wrap(x, M + T - col[1] - PAD * 2));
       const mid = Math.max(names.length, ds.length, fees.length) * 48;

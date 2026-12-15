@@ -3,6 +3,7 @@ import { PRESETS, colors } from './theme.js';
 import { photos, photoOk, loadPhotos, setPhoto, shrink } from './photos.js';
 import { drawNotice } from './notice-image.js';
 import { workbook, sheets } from './xlsx.js';
+import * as R from './roster.js';
 
 const KEY = 'piano-teacher';
 const $ = (s, r = document) => r.querySelector(s);
@@ -21,7 +22,7 @@ function load() {
   return C.emptyState();
 }
 let state = load();
-const freshView = () => ({ tab: 'today', date: today(), cal: null, month: null, student: null, feeStudent: null, showArchived: false });
+const freshView = () => ({ tab: 'today', date: today(), cal: null, q: '', month: null, student: null, feeStudent: null, showArchived: false });
 let view = freshView();
 let lastToday = today();
 
@@ -92,6 +93,7 @@ function vToday() {
     <button data-act="day" data-v="${C.addDays(d, -1)}">前一天</button>
     <button data-act="day" data-v="${today()}" ${isToday ? 'disabled' : ''}>今天</button>
     <button data-act="day" data-v="${C.addDays(d, 1)}">後一天</button></div>
+  ${isToday ? noTimeNotice() : ''}
   ${auto ? `<div class="notice row between"><span>有 ${auto} 堂沒按出席，已算曠課</span><button class="link" data-act="review">核對</button></div>` : ''}
   ${late.length ? `<div class="notice row between"><span>有 ${late.length} 堂課還沒記錄</span><button class="link" data-act="day" data-v="${late[0].date}">去補 ${C.shortDate(late[0].date)}</button></div>` : ''}
   ${C.dayItems(state, d).map(lessonCard).join('') || '<div class="empty">這天沒有排課</div>'}
@@ -99,7 +101,9 @@ function vToday() {
   ${isToday ? `<div class="top">${unpaidNotice(C.monthOf(d))}</div>` : ''}`;
 }
 
-const when = l => l ? `${dayName(l.date)} ${l.time}` : '';
+const noTime = () => active().filter(s => s.slots.some(x => !x.time));
+const noTimeNotice = (here) => { const n = noTime(); return n.length ? `<div class="notice row between"><span>有 ${n.length} 位學生還沒設定上課時間${here ? `：${esc(n.map(s => s.name).join('、'))}` : ''}</span>${here ? '' : '<button class="link" data-act="tab" data-v="students">查看</button>'}</div>` : ''; };
+const when = l => l ? `${dayName(l.date)} ${C.timeText(l.time)}` : '';
 const moveNote = l => l.status === 'moved' ? `改到 ${when(lesson(l.movedTo)) || '其他時間'}` : l.movedFrom && lesson(l.movedFrom) ? `由 ${when(lesson(l.movedFrom))} 調來` : '';
 
 function lessonCard(x) {
@@ -113,7 +117,7 @@ function lessonCard(x) {
       + (st !== 'planned' ? '' : l.movedFrom ? `<button data-act="undo-move" data-id="${l.id}">取消調課</button>` : `<button data-act="del-lesson" data-id="${l.id}">取消排課</button>`)
     : editBtn(l) + (st === 'leave' ? move : '');
   return `<div class="card">
-    <div class="row between"><h3 class="grow"><span class="num">${esc(x.time)}</span>　${esc(x.student.name)}　${unitTag(l || { units: x.student.units ?? 1 })}</h3>${l ? statusTag(l) : `<span class="tag mute">${x.date > today() ? '已排課' : '未記錄'}</span>`}</div>
+    <div class="row between"><h3 class="grow"><span class="num">${esc(C.timeText(x.time))}</span>　${esc(x.student.name)}　${unitTag(l || { units: x.student.units ?? 1 })}</h3>${l ? statusTag(l) : `<span class="tag mute">${x.date > today() ? '已排課' : '未記錄'}</span>`}</div>
     ${l && moveNote(l) ? `<p class="sub">${moveNote(l)}</p>` : ''}
     ${note ? `<p class="note"><span class="warn tag">上次提醒</span>　<span class="pre">${esc(note.nextNote)}</span></p>` : ''}
     ${l ? lessonNotes(l) : ''}
@@ -124,7 +128,7 @@ const editBtn = l => `<button data-act="edit-lesson" data-id="${l.id}">${l.progr
 // ── 課表 ──
 const monday = d => C.addDays(d, -(C.weekdayOf(d) + 6) % 7);
 const evKind = x => x.lesson ? x.lesson.status : 'todo';
-const evLabel = x => `${dayName(x.date)} ${esc(x.time)} ${esc(x.student.name)} ${C.unitText(x.lesson?.units ?? x.student.units ?? 1)} ${x.lesson ? C.STATUS[x.lesson.status] : '已排課'}`;
+const evLabel = x => `${dayName(x.date)} ${esc(C.timeText(x.time))} ${esc(x.student.name)} ${C.unitText(x.lesson?.units ?? x.student.units ?? 1)} ${x.lesson ? C.STATUS[x.lesson.status] : '已排課'}`;
 function vCal() {
   const week = state.settings.calView !== 'month', d = view.cal ??= today(), m = C.monthOf(d), mon = monday(d), sun = C.addDays(mon, 6);
   const prev = week ? C.addDays(d, -7) : C.addMonths(m, -1) + '-01', next = week ? C.addDays(d, 7) : C.addMonths(m, 1) + '-01';
@@ -133,15 +137,19 @@ function vCal() {
     <button data-act="cal-view" data-v="week" aria-pressed="${week}">週</button><button data-act="cal-view" data-v="month" aria-pressed="${!week}">月</button></div></div>
   <div class="btns gap"><button data-act="cal" data-v="${prev}">上${week ? '一' : '個'}${u}</button><button data-act="cal" data-v="${today()}" ${now ? 'disabled' : ''}>本${u}</button><button data-act="cal" data-v="${next}">下${week ? '一' : '個'}${u}</button></div>
   ${week ? weekGrid(mon) : monthGrid(m, e => C.dayItems(state, e).map(x =>
-    `<button class="ev ${evKind(x)}" data-act="goto-day" data-v="${e}" aria-label="${evLabel(x)}"><b>${esc(x.time)}</b>${esc(x.student.name)}</button>`).join(''), true)}
+    `<button class="ev ${evKind(x)}" data-act="goto-day" data-v="${e}" aria-label="${evLabel(x)}"><b>${esc(C.timeText(x.time, 1))}</b>${esc(x.student.name)}</button>`).join(''), true)}
   <p class="sub top">點日期或課堂，可看當天明細、調課或加課。</p>`;
 }
 // 1 堂畫 60 分鐘高、半堂 30 分鐘高；同時段並排
 function weekGrid(mon) {
   const H = 88, mins = t => +t.slice(0, 2) * 60 + +t.slice(3);
-  const days = Array.from({ length: 7 }, (_, i) => C.addDays(mon, i)).map(d => ({ d, evs: C.dayItems(state, d).map(x => {
-    const a = mins(x.time), u = x.lesson?.units ?? x.student.units ?? 1; return { x, a, b: a + 60 * u };
-  }) }));
+  const days = Array.from({ length: 7 }, (_, i) => C.addDays(mon, i)).map(d => {
+    const items = C.dayItems(state, d);
+    return { d, none: items.filter(x => !x.time), evs: items.filter(x => x.time).map(x => {
+      const a = mins(x.time), u = x.lesson?.units ?? x.student.units ?? 1; return { x, a, b: a + 60 * u };
+    }) };
+  });
+  const band = Math.max(0, ...days.map(x => x.none.length)) * 24 + (days.some(x => x.none.length) ? 24 : 0);
   for (const { evs } of days) {
     let grp = [], end = -1;
     const close = () => { const n = Math.max(0, ...grp.map(e => e.lane + 1)); grp.forEach(e => e.n = n); grp = []; };
@@ -152,36 +160,44 @@ function weekGrid(mon) {
     }
     close();
   }
-  const all = days.flatMap(x => x.evs);
+  const all = days.flatMap(x => x.evs), noTime = days.some(x => x.none.length);
   const h0 = all.length ? Math.floor(Math.min(...all.map(e => e.a)) / 60) : 14, h1 = Math.max(h0 + 4, all.length ? Math.ceil(Math.max(...all.map(e => e.b)) / 60) : 20);
-  return `<div class="week"><div class="axis" style="height:${(h1 - h0) * H}px">${Array.from({ length: h1 - h0 }, (_, i) => `<span style="top:${i * H}px">${h0 + i}</span>`).join('')}</div>
+  return `<div class="week"><div class="axis" style="height:${(h1 - h0) * H}px;margin-top:${52 + band}px">${Array.from({ length: h1 - h0 }, (_, i) => `<span style="top:${i * H}px">${h0 + i}</span>`).join('')}</div>
   ${days.map(({ d, evs }) => `<div class="col ${d === today() ? 'now' : ''}"><button class="dayhead" data-act="goto-day" data-v="${d}" aria-label="${dayName(d)}">${C.WEEK[C.weekdayOf(d)]}<b>${+d.slice(8)}</b></button>
+    ${noTime ? `<div class="untimed" style="height:${band}px">${days.find(x => x.d === d).none.map(x => `<button class="uev ${evKind(x)}" data-act="goto-day" data-v="${d}" aria-label="${evLabel(x)}">${esc(x.student.name)}</button>`).join('')}</div>` : ''}
     <div class="lanes" style="height:${(h1 - h0) * H}px;background-size:100% ${H}px">${evs.map(e => `<button class="wev ${evKind(e.x)}" data-act="goto-day" data-v="${d}" aria-label="${evLabel(e.x)}" style="top:${(e.a / 60 - h0) * H}px;height:${(e.b - e.a) / 60 * H - 2}px;left:${e.lane / e.n * 100}%;width:${100 / e.n}%">${esc(e.x.student.name)}${e.b - e.a > 30 && e.n === 1 ? `<br>${esc(e.x.time)}` : ''}</button>`).join('')}</div></div>`).join('')}</div>
-  ${all.length ? '' : '<p class="empty">這週沒有排課</p>'}`;
+  ${noTime ? '<p class="sub top">每天標題下方是還沒設定時間的課。</p>' : ''}${all.length || noTime ? '' : '<p class="empty">這週沒有排課</p>'}`;
 }
 
 const lessonNotes = l => [['學習狀況', l.progress], ['作業', l.homework], ['下次提醒', l.nextNote]].filter(x => x[1])
   .map(([t, v]) => `<span class="line"><span class="sub">${t}</span><br><span class="pre">${esc(v)}</span></span>`).join('');
-const lessonRow = l => `<button class="card" data-act="edit-lesson" data-id="${l.id}"><span class="row between"><span class="grow"><strong class="num">${dayName(l.date)} ${esc(l.time)}</strong>　${unitTag(l)}</span>${statusTag(l)}</span>${moveNote(l) ? `<span class="sub">${moveNote(l)}</span>` : ''}${lessonNotes(l)}</button>`;
+const lessonRow = l => `<button class="card" data-act="edit-lesson" data-id="${l.id}"><span class="row between"><span class="grow"><strong class="num">${dayName(l.date)} ${esc(C.timeText(l.time))}</strong>　${unitTag(l)}</span>${statusTag(l)}</span>${moveNote(l) ? `<span class="sub">${moveNote(l)}</span>` : ''}${lessonNotes(l)}</button>`;
 
-const slotText = s => s.slots.map(x => `週${C.WEEK[x.weekday]} ${x.time}`).join('、') || '未排固定時段';
-const feeText = s => s.billing === 'per' ? `每堂 ${C.money(s.fee)}` : `剩 ${C.unitText(C.remaining(state, s.id))}`;
+const slotText = s => s.slots.map(x => `週${C.WEEK[x.weekday]} ${C.timeText(x.time)}`).join('、') || '未排固定時段';
+const pkgState = s => { const p = C.packageNotice(state, s, C.monthOf(today())); return p.after ? `已上 ${+p.progress.toFixed(1)}／${p.size} 堂${p.periods ? `，${p.periods} 期待收` : ''}` : `剩 ${C.unitText(p.left)}`; };
+const feeText = s => s.billing === 'per' ? `每堂 ${C.money(s.fee)}` : pkgState(s);
 const kin = s => C.family(state, s.id).filter(f => f !== s);
 
-function vStudents() {
-  const on = active(), off = state.students.filter(s => s.archived);
-  const list = a => a.map(s => `<button class="card" data-act="open-student" data-id="${s.id}">
-    <span class="row between"><strong class="grow">${esc(C.fullName(s))}</strong><span class="sub num">${feeText(s)}</span></span>
+const studentCards = a => a.map(s => `<button class="card" data-act="open-student" data-id="${s.id}">
+    <span class="row between"><strong class="grow">${esc(C.fullName(s))}${s.archived ? ' <span class="sub">已結束</span>' : ''}</strong><span class="sub num">${feeText(s)}</span></span>
     <span class="sub">${esc(slotText(s))}${kin(s).length ? `　家人：${esc(kin(s).map(f => f.name).join('、'))}` : ''}</span></button>`).join('');
+function studentList() {
+  if (view.q?.trim()) return studentCards(C.searchStudents(state, view.q).sort((a, b) => !!a.archived - !!b.archived || a.name.localeCompare(b.name, 'zh-Hant'))) || '<div class="empty">找不到符合的學生</div>';
+  const off = state.students.filter(s => s.archived);
+  return `${studentCards(active()) || '<div class="empty">還沒有學生</div>'}
+  ${off.length ? `<button class="link" data-act="toggle-archived">${view.showArchived ? '隱藏' : '顯示'}已結束的學生（${off.length}）</button>${view.showArchived ? studentCards(off) : ''}` : ''}`;
+}
+function vStudents() {
   return `<div class="row between"><h1>學生</h1><button class="primary" data-act="edit-student">新增學生</button></div>
-  ${list(on) || '<div class="empty">還沒有學生</div>'}
-  ${off.length ? `<button class="link" data-act="toggle-archived">${view.showArchived ? '隱藏' : '顯示'}已結束的學生（${off.length}）</button>${view.showArchived ? list(off) : ''}` : ''}`;
+  ${state.students.length ? `<label class="gap"><span class="sr">搜尋學生</span><input type="search" name="sq" value="${esc(view.q || '')}" placeholder="搜尋姓名、家長、電話、教材、備註…" autocomplete="off"></label>` : ''}
+  ${noTimeNotice(true)}
+  <div id="slist">${studentList()}</div>`;
 }
 
 function vStudent() {
   const s = student(view.student), ls = C.lessonsOf(state, s.id).reverse();
   const count = k => ls.filter(l => l.status === k).length;
-  const price = s.billing === 'per' ? `按堂計費，1 堂 ${C.money(s.fee)}，半堂 ${C.money(C.feeFor(s, .5))}` : `預繳每期 ${s.packageSize} 堂 ${C.money(s.packageFee)}，剩 ${C.unitText(C.remaining(state, s.id))}`;
+  const price = s.billing === 'per' ? `按月結算，1 堂 ${C.money(s.fee)}，半堂 ${C.money(C.feeFor(s, .5))}` : `${C.billText(s)}，每期 ${s.packageSize} 堂 ${C.money(s.packageFee)}，${pkgState(s)}`;
   const info = [['上課時段', `${slotText(s)}，每次 ${C.unitText(s.units ?? 1)}`], ['收費', price], ['家長', s.parentName], ['家人', kin(s).map(f => f.name).join('、')],
     ['生日', s.birthday], ['學校／年級', s.school], ['程度／教材', s.level], ['開始上課', s.startDate], ['備註', s.notes]].filter(x => x[1]);
   const ps = state.purchases.filter(p => p.studentId === s.id).sort((a, b) => b.date.localeCompare(a.date));
@@ -190,7 +206,7 @@ function vStudent() {
   <div class="row between"><h1>${esc(C.fullName(s))}${s.archived ? ' <span class="sub">已結束</span>' : ''}</h1><button data-act="edit-student" data-id="${s.id}">編輯</button></div>
   <div class="card">${info.map(([t, v]) => `<p><span class="sub">${t}</span><br><span class="pre">${esc(v)}</span></p>`).join('')}
   ${s.phone ? `<p><span class="sub">電話</span><br><a href="tel:${esc(String(s.phone).replace(/[^\d+]/g, ''))}">${esc(s.phone)}</a></p>` : ''}</div>
-  ${s.billing === 'package' || ps.length ? `<div class="row between"><h2>預繳紀錄</h2>${s.archived ? '' : `<button class="link" data-act="buy" data-id="${s.id}">記錄續繳</button>`}</div>
+  ${s.billing === 'package' || ps.length ? `<div class="row between"><h2>每期繳費紀錄</h2>${s.archived ? '' : `<button class="link" data-act="buy" data-id="${s.id}">記錄繳費</button>`}</div>
     ${ps.map(p => `<div class="card row between"><span>${C.shortDate(p.date)}　${C.unitText(p.lessons)}${p.opening ? '（期初剩餘）' : `　${C.money(p.amount)}`}</span><button class="link" data-act="del-buy" data-id="${p.id}">刪除</button></div>`).join('')}` : ''}
   <h2>上課紀錄</h2><p class="sub gap">出席 ${count('present')}　請假 ${count('leave')}　曠課 ${count('absent')}${count('moved') ? `　調課 ${count('moved')}` : ''}${count('cancel') ? `　停課 ${count('cancel')}` : ''}</p>
   ${ls.map(l => { const y = l.date.slice(0, 4), head = y !== year ? `<p class="sub">${y} 年</p>` : ''; year = y; return head + lessonRow(l); }).join('') || '<p class="sub">還沒有紀錄</p>'}`;
@@ -211,7 +227,7 @@ function vFees() {
   ${open ? '<div class="notice">本月還沒結束，以下是目前累計</div>' : ''}
   ${miss.length ? `<div class="notice row between"><span>有 ${miss.length} 堂課還沒記錄，金額可能不完整</span><button class="link" data-act="goto-day" data-v="${miss[0].date}">去補</button></div>` : ''}
   ${unpaidNotice(m)}
-  <div class="card"><span class="sub">按堂學費尚未收</span><div class="big num">${C.money(t.due)}</div><p class="sub num">學費 ${C.money(t.total)}，已收 ${C.money(t.paid)}</p></div>
+  <div class="card"><span class="sub">按月結算學費尚未收</span><div class="big num">${C.money(t.due)}</div><p class="sub num">學費 ${C.money(t.total)}，已收 ${C.money(t.paid)}</p></div>
   ${groups.map(groupCard).join('') || '<div class="empty">這個月沒有上課紀錄</div>'}`;
 }
 
@@ -229,11 +245,11 @@ function groupCard(g) {
 function memberRow({ student: s, per: b, pkg: p }) {
   const tags = [];
   if (b) tags.push(b.due > 0 ? `<span class="tag due">${b.paid ? `差 ${C.money(b.due)}` : '未繳'}</span>` : b.due < 0 ? `<span class="tag warn">溢收 ${C.money(-b.due)}</span>` : b.paid ? '<span class="tag good">已繳清</span>' : '<span class="tag mute">免繳</span>');
-  if (p?.needRenew) tags.push('<span class="tag due">該續繳了</span>');
-  const charged = [...(b?.charged || []), ...(p?.charged || [])];
+  if (p?.needRenew) tags.push(`<span class="tag due">${p.after ? '該收學費了' : '該續繳了'}</span>`);
+  const charged = [...(b?.charged || []), ...(p?.after ? p.unpaid : p?.charged || [])];
   return `<button class="member" data-act="fee-student" data-id="${s.id}">
-    <span class="row between"><strong class="grow">${esc(s.name)}</strong><strong class="num">${b ? C.money(b.amount) : `剩 ${C.unitText(p.left)}`}</strong></span>
-    <span class="row between"><span class="sub grow">${charged.map(C.lessonLabel).join('、') || '沒有計費的課'}${b?.adjust ? `，${esc(b.bill.adjustNote || '調整')} ${C.money(b.adjust)}` : ''}</span><span>${tags.join('　')}</span></span>
+    <span class="row between"><strong class="grow">${esc(s.name)}</strong><strong class="num">${b ? C.money(b.amount) : p.after ? (p.needRenew ? C.money(p.renewAmount) : `已上 ${+p.progress.toFixed(1)}／${p.size}`) : `剩 ${C.unitText(p.left)}`}</strong></span>
+    <span class="row between"><span class="sub grow">${p?.after && charged.length ? '未結算：' : ''}${charged.map(C.lessonLabel).join('、') || (p?.after ? '沒有未結算的課' : '沒有計費的課')}${b?.adjust ? `，${esc(b.bill.adjustNote || '調整')} ${C.money(b.adjust)}` : ''}</span><span>${tags.join('　')}</span></span>
     <span class="more">看上課明細 ›</span></button>`;
 }
 
@@ -246,15 +262,16 @@ function vFeeStudent() {
   <h1>${esc(C.fullName(s))} <span class="sub">${C.monthLabel(m)}</span></h1>${monthNav(m)}
   <div class="card">
     ${hasPer ? line('計費堂數', C.unitText(C.sumUnits(b.charged))) + (b.adjust ? line(esc(b.bill.adjustNote || '調整'), C.money(b.adjust)) : '') + line('學費', C.money(b.amount)) + line('已收', C.money(b.paid)) + line(b.due < 0 ? '溢收' : '應收', `<strong>${C.money(Math.abs(b.due))}</strong>`, b.due > 0 ? 'due' : '') : ''}
-    ${hasPkg ? line('本月扣堂', C.unitText(C.sumUnits(p.charged))) + line('目前剩餘', `<strong>${C.unitText(p.left)}</strong>`, p.needRenew ? 'due' : '') : ''}
-    <div class="btns top">${hasPer ? `<button data-act="adjust" data-id="${s.id}">調整金額</button>${b.paid ? `<button data-act="unpaid" data-id="${s.id}">取消收款</button>` : ''}` : ''}${hasPkg && !s.archived ? `<button data-act="buy" data-id="${s.id}">記錄續繳</button>` : ''}</div></div>
+    ${!hasPkg ? '' : p.after ? line(C.billText(s), `每期 ${p.size} 堂 ${C.money(s.packageFee)}`) + line('未結算', C.unitText(p.owed)) + line('應收', `<strong>${C.money(p.needRenew ? p.renewAmount : 0)}</strong>`, p.needRenew ? 'due' : '')
+      : line('本月扣堂', C.unitText(C.sumUnits(p.charged))) + line('目前剩餘', `<strong>${C.unitText(p.left)}</strong>`, p.needRenew ? 'due' : '')}
+    <div class="btns top">${hasPer ? `<button data-act="adjust" data-id="${s.id}">調整金額</button>${b.paid ? `<button data-act="unpaid" data-id="${s.id}">取消收款</button>` : ''}` : ''}${hasPkg && (!s.archived || p.owed) ? `<button data-act="buy" data-id="${s.id}">${p.after ? '記錄收款' : '記錄續繳'}</button>` : ''}</div></div>
   <div class="row between"><h2>上課紀錄</h2><div class="seg small" role="group" aria-label="顯示方式">
     <button data-act="fee-view" data-v="list" aria-pressed="${!cal}">條列</button><button data-act="fee-view" data-v="calendar" aria-pressed="${cal}">月曆</button></div></div>
   ${cal ? calendar(m, ls) : ls.map(lessonRow).join('') || '<div class="empty">這個月沒有上課紀錄</div>'}`;
 }
 
 const calendar = (m, ls) => monthGrid(m, d => ls.filter(l => l.date === d).map(l =>
-  `<button class="ev ${l.status}" data-act="edit-lesson" data-id="${l.id}" aria-label="${dayName(d)} ${esc(l.time)} ${C.unitText(l.units)} ${C.STATUS[l.status]}"><b>${esc(l.time)}</b>${C.unitText(l.units)}${l.status === 'present' ? '' : `<br>${l.status === 'planned' ? '已排' : C.STATUS[l.status].slice(-2)}`}</button>`).join(''));
+  `<button class="ev ${l.status}" data-act="edit-lesson" data-id="${l.id}" aria-label="${dayName(d)} ${esc(C.timeText(l.time))} ${C.unitText(l.units)} ${C.STATUS[l.status]}"><b>${esc(C.timeText(l.time, 1))}</b>${C.unitText(l.units)}${l.status === 'present' ? '' : `<br>${l.status === 'planned' ? '已排' : C.STATUS[l.status].slice(-2)}`}</button>`).join(''));
 function monthGrid(m, fill, link) {
   const first = m + '-01', lead = (C.weekdayOf(first) + 6) % 7, days = +C.monthEnd(m).slice(8); // 週一為首
   const cells = Array.from({ length: Math.ceil((lead + days) / 7) * 7 }, (_, i) => {
@@ -291,7 +308,11 @@ function vSettings() {
   <div class="card"><p>資料只存在這台裝置，請定期存檔。每次會存兩個檔案：<strong>Excel</strong> 用來查看，<strong>備份檔</strong> 用來在換手機時還原。</p>
     <p class="sub">${last ? `上次存檔：${+last.slice(0, 4)}/${dayName(last)}` : '還沒有存過檔'}</p>
     <fieldset class="top"><legend>提醒方式</legend><div class="seg" role="group"><button data-act="auto" data-v="weekly" aria-pressed="${st.autoExport === 'weekly'}">每週提醒儲存</button><button data-act="auto" data-v="manual" aria-pressed="${st.autoExport !== 'weekly'}">手動匯出</button></div></fieldset>
-    <div class="btns"><button class="primary" data-act="export">立即存檔</button><button data-act="restore">從備份還原</button></div></div>`;
+    <div class="btns"><button class="primary" data-act="export">立即存檔</button><button data-act="restore">從備份還原</button></div></div>
+  <h2>匯入學生名冊</h2>
+  <div class="card"><p>從 Excel 或 CSV 一次新增多位學生。名冊依星期分組，每列寫「中文名/英文名 (生日)」，名字後加 * 代表按月結算；1～5 欄是還沒結算的上課日期，「起始日」欄會放進備註。</p>
+    <p class="sub">Numbers 的檔案請先用「檔案 → 輸出至 → Excel」轉檔。匯入前會先讓你確認。</p>
+    <button class="wide top" data-act="import">選擇名冊檔案</button></div>`;
 }
 
 // ── 表單元件 ──
@@ -303,25 +324,27 @@ const foot = (ok, extra = '') => `<div class="foot btns"><button type="button" d
 const radio = (name, v, t, cur) => `<label><input type="radio" name="${name}" value="${v}" ${String(v) === String(cur) ? 'checked' : ''}><span>${t}</span></label>`;
 const unitPick = (cur = 1, name = 'units') => `<div class="seg">${radio(name, 1, '1 堂', cur)}${radio(name, 0.5, '半堂', cur)}</div>`;
 
-// 分鐘以 00、30 為主，選「其他」可手動輸入
-function timeField(v = '16:00') {
-  const [h, m] = v.split(':'), std = m === '00' || m === '30';
-  const hours = [...new Set([...Array.from({ length: 18 }, (_, i) => i + 6), +h])].sort((a, b) => a - b);
-  return `<span class="time"><select data-h aria-label="時">${hours.map(x => `<option value="${String(x).padStart(2, '0')}" ${x === +h ? 'selected' : ''}>${x}</option>`).join('')}</select><b>:</b>
-  <select data-m aria-label="分">${['00', '30'].map(x => `<option value="${x}" ${x === m ? 'selected' : ''}>${x}</option>`).join('')}<option value="x" ${std ? '' : 'selected'}>其他</option></select>
+// 分鐘以 00、30 為主，選「其他」可手動輸入。undecided：時、分都有「未定」，小時未定就算時間未定
+function timeField(v = '16:00', undecided) {
+  const none = !v, [h, m] = none ? ['', ''] : v.split(':'), std = ['', '00', '30'].includes(m);
+  const hours = [...new Set([...Array.from({ length: 18 }, (_, i) => i + 6), ...(none ? [] : [+h])])].sort((a, b) => a - b);
+  const opt = (val, text, on) => `<option value="${val}" ${on ? 'selected' : ''}>${text}</option>`;
+  return `<span class="time"><select data-h aria-label="時">${undecided || none ? opt('', '未定', none) : ''}${hours.map(x => opt(String(x).padStart(2, '0'), x, !none && x === +h)).join('')}</select><b>:</b>
+  <select data-m aria-label="分">${undecided || none ? opt('', '未定', m === '') : ''}${['00', '30'].map(x => opt(x, x, x === m)).join('')}${opt('x', '其他', !std)}</select>
   <input data-mx type="number" inputmode="numeric" min="0" max="59" step="1" placeholder="幾分" aria-label="分（手動輸入）" required value="${std ? '' : +m}" ${std ? 'hidden disabled' : ''}></span>`;
 }
 function readTime(el) {
-  const m = $('[data-m]', el).value;
-  return `${$('[data-h]', el).value}:${m === 'x' ? String(+$('[data-mx]', el).value).padStart(2, '0') : m}`;
+  const h = $('[data-h]', el).value, m = $('[data-m]', el).value;
+  return h && `${h}:${m === 'x' ? String(+$('[data-mx]', el).value).padStart(2, '0') : m || '00'}`;
 }
+const wdSelect = (wd, attr = 'data-day') => `<select ${attr} aria-label="星期">${[1, 2, 3, 4, 5, 6, 0].map(w => `<option value="${w}" ${w === wd ? 'selected' : ''}>週${C.WEEK[w]}</option>`).join('')}</select>`;
 const slotRow = (x = { weekday: 1, time: '16:00' }) => `<div class="slot" data-id="${esc(x.id || '')}" data-wd="${x.weekday}" data-from="${esc(x.from || '')}">
-  <select data-day aria-label="星期">${[1, 2, 3, 4, 5, 6, 0].map(w => `<option value="${w}" ${w === x.weekday ? 'selected' : ''}>週${C.WEEK[w]}</option>`).join('')}</select>
-  ${timeField(x.time)}<button type="button" class="link" data-act="del-slot">移除</button></div>`;
+  ${wdSelect(x.weekday)}
+  ${timeField(x.time, true)}<button type="button" class="link" data-act="del-slot">移除</button></div>`;
 
 // ── 學生表單 ──
 function studentForm(s) {
-  const n = !s; s ||= { billing: 'per', slots: [], remindAt: 1, startDate: today(), units: 1 };
+  const n = !s; s ||= { billing: 'per', payWhen: 'after', packageSize: 10, slots: [], remindAt: 1, startDate: today(), units: 1 };
   const f = (k, t, attr = '') => `<label>${t}<input name="${k}" value="${esc(s[k])}" ${attr}></label>`;
   const int = 'type="number" inputmode="numeric" step="1"';
   const others = state.students.filter(x => x.id !== s.id), mate = n ? null : kin(s)[0];
@@ -331,10 +354,12 @@ function studentForm(s) {
   <div class="cols">${f('parentName', '家長稱呼', 'placeholder="例：王媽媽"')}${f('phone', '聯絡電話', 'type="tel"')}</div>
   <fieldset><legend>固定上課時段</legend><div id="slots">${(n ? [undefined] : s.slots).map(x => slotRow(x)).join('')}</div><button type="button" data-act="add-slot">加一個時段</button></fieldset>
   <fieldset><legend>每次上課</legend>${unitPick(s.units ?? 1)}</fieldset>
-  <fieldset><legend>收費方式</legend><div class="seg">${radio('billing', 'per', '按堂計費', s.billing)}${radio('billing', 'package', '預繳一期', s.billing)}</div></fieldset>
-  <div data-bill="per" class="cols">${f('fee', '1 堂費用（元）', int + ' min="1" required')}${f('halfFee', '半堂費用（元）', int + ' min="0" placeholder="空白＝一半"')}</div>
-  <div data-bill="package"><div class="cols">${f('packageSize', '每期堂數', int + ' min="1" required')}${f('packageFee', '每期費用（元）', int + ' min="1" required')}</div>
-  <div class="cols">${f('remindAt', '剩幾堂時提醒續繳', int + ' min="0" required')}${n ? '<label>目前剩餘堂數<input name="opening" type="number" inputmode="decimal" min="0" step="0.5" value="0" required></label>' : ''}</div></div>
+  <fieldset><legend>收費方式</legend><div class="seg">${radio('billing', 'per', '按月結算', s.billing)}${radio('billing', 'package', '每期 N 堂', s.billing)}</div></fieldset>
+  <div class="cols">${f('fee', '1 堂費用（元）', int + ' min="1" required')}<span data-bill="per">${f('halfFee', '半堂費用（元）', int + ' min="0" placeholder="空白＝一半"')}</span></div>
+  <div data-bill="package"><div class="cols">${f('packageSize', '每期堂數', int + ' min="1" required')}${f('packageFee', '每期費用（元）', int + ` min="1" required ${n || s.packageFee === s.fee * s.packageSize ? 'data-auto' : ''}`)}</div>
+  <fieldset><legend>什麼時候繳</legend><div class="seg">${radio('payWhen', 'after', '上完再繳', s.payWhen ?? 'after')}${radio('payWhen', 'before', '先繳', s.payWhen ?? 'after')}</div></fieldset>
+  <div class="cols" data-when="before">${f('remindAt', '剩幾堂時提醒續繳', int + ' min="0" required')}${n ? '<label>目前剩餘堂數<input name="opening" type="number" inputmode="decimal" min="0" step="0.5" value="0" required></label>' : ''}</div>
+  <p class="sub" data-when="after">上滿一期會提醒收學費；半堂算 0.5 堂，曠課也算。</p></div>
   <div class="cols">${f('birthday', '生日', 'type="date"')}${f('startDate', '開始上課日', 'type="date"')}${f('school', '學校／年級')}${f('level', '程度／教材')}</div>
   <label>備註<textarea name="notes">${esc(s.notes)}</textarea></label>
   ${n ? '' : `<div class="btns"><button type="button" data-act="archive" data-id="${s.id}">${s.archived ? '恢復上課' : '結束上課'}</button><button type="button" class="danger" data-act="del-student" data-id="${s.id}">刪除學生</button></div>`}
@@ -343,16 +368,17 @@ function studentForm(s) {
 }
 function syncBilling() {
   const v = $('[name=billing]:checked', sheet)?.value;
-  $$('[data-bill]', sheet).forEach(el => {
-    el.hidden = el.dataset.bill !== v;
-    $$('input', el).forEach(i => i.disabled = el.hidden);
+  const w = $('[name=payWhen]:checked', sheet)?.value;
+  $$('[data-bill], [data-when]', sheet).forEach(el => {
+    el.hidden = el.dataset.bill ? el.dataset.bill !== v : el.dataset.when !== w;
+    $$('input', el).forEach(i => i.disabled = !!el.closest('[hidden]'));
   });
 }
 
 // ── 上課表單 ──
 function lessonForm(l) {
   const s = student(l.studentId), c = l.charge === null ? 'auto' : l.charge ? 'yes' : 'no';
-  const head = `<h1>${esc(s.name)} <span class="sub">${dayName(l.date)} ${esc(l.time)}</span></h1>${moveNote(l) ? `<p class="sub gap">${moveNote(l)}</p>` : ''}`;
+  const head = `<h1>${esc(s.name)} <span class="sub">${when(l)}</span></h1>${moveNote(l) ? `<p class="sub gap">${moveNote(l)}</p>` : ''}`;
   if (l.status === 'moved') return openSheet('lesson', `${head}<p>這堂已調課，不計費。</p><div class="foot btns"><button type="button" data-act="close">關閉</button><button type="button" data-act="undo-move" data-id="${l.id}">取消調課</button></div>`, { id: l.id });
   const area = (k, t) => `<label>${t}<textarea name="${k}">${esc(l[k])}</textarea></label>`;
   openSheet('lesson', `${head}
@@ -379,13 +405,13 @@ function pickLesson({ id, sid, date, time, slot }, create) {
 function presentForm(d) {
   const s = student(d.sid), l = pickLesson(d) || C.newLesson(s, d.date, d.time, 'planned');
   const t = (u, x) => `${x}${l.billing === 'per' ? `　${C.money(C.refee(s, l, u))}` : ''}`;
-  openSheet('present', `<h1>${esc(s.name)} 出席 <span class="sub">${dayName(d.date)} ${esc(d.time)}</span></h1>
+  openSheet('present', `<h1>${esc(s.name)} 出席 <span class="sub">${dayName(d.date)} ${esc(C.timeText(d.time))}</span></h1>
   <fieldset><legend>上課時長對嗎？</legend><div class="seg">${radio('units', 1, t(1, '1 堂'), l.units)}${radio('units', 0.5, t(0.5, '半堂'), l.units)}</div></fieldset>${foot('確認出席')}`, { ...d });
 }
-const busy = (date, skip) => { const a = C.dayItems(state, date).filter(x => !skip || x.lesson?.id !== skip).filter(x => !['moved', 'leave', 'cancel'].includes(x.lesson?.status)); return a.length ? `當天已有：${a.map(x => `${x.time} ${x.student.name}`).join('、')}` : '當天沒有其他課'; };
+const busy = (date, skip) => { const a = C.dayItems(state, date).filter(x => !skip || x.lesson?.id !== skip).filter(x => !['moved', 'leave', 'cancel'].includes(x.lesson?.status)); return a.length ? `當天已有：${a.map(x => `${C.timeText(x.time, 1)} ${x.student.name}`).join('、')}` : '當天沒有其他課'; };
 function moveForm(d) {
   const l = pickLesson(d), s = student(l?.studentId ?? d.sid), date = l?.date ?? d.date, time = l?.time ?? d.time, day = date < today() ? today() : date;
-  openSheet('move', `<h1>${esc(s.name)} 調課</h1><p class="sub gap">原時段：${dayName(date)} ${esc(time)}，只調這一堂</p>
+  openSheet('move', `<h1>${esc(s.name)} 調課</h1><p class="sub gap">原時段：${dayName(date)} ${esc(C.timeText(time))}，只調這一堂</p>
   <label>新日期<input type="date" name="date" value="${day}" required></label><p class="sub gap" id="busy">${esc(busy(day))}</p>
   <fieldset><legend>新時間</legend><div id="at">${timeField(time)}</div></fieldset>
   <fieldset><legend>時長</legend>${unitPick(l?.units ?? s.units ?? 1)}</fieldset>${foot('確認調課')}`, { ...d, sid: s.id, date, time });
@@ -449,7 +475,7 @@ function markTold() {
 }
 function collectForm(key) {
   const g = group(key);
-  openSheet('collect', `<h1>記錄收款</h1>${g.items.map((x, i) => `<label class="check card"><input type="checkbox" name="i" value="${i}" data-amount="${x.amount}" checked><span class="grow">${esc(x.student.name)}　<span class="sub">${x.amount < 0 ? '溢收抵扣' : x.type === 'per' ? C.monthLabel(view.month) : `續繳 ${x.lessons} 堂`}</span></span><strong class="num">${C.money(x.amount)}</strong></label>`).join('')}
+  openSheet('collect', `<h1>記錄收款</h1>${g.items.map((x, i) => `<label class="check card"><input type="checkbox" name="i" value="${i}" data-amount="${x.amount}" checked><span class="grow">${esc(x.student.name)}　<span class="sub">${x.amount < 0 ? '溢收抵扣' : x.type === 'per' ? C.monthLabel(view.month) : x.after ? `已上完 ${x.lessons} 堂` : `續繳 ${x.lessons} 堂`}</span></span><strong class="num">${C.money(x.amount)}</strong></label>`).join('')}
   <p class="row between"><strong>收款合計</strong><strong class="big num" id="sum">${C.money(g.due)}</strong></p>${foot('確認收款')}`, { items: g.items.map(x => ({ ...x, student: x.student.id })), month: view.month });
 }
 
@@ -484,6 +510,49 @@ function weekly() {
   <div class="foot btns"><button type="button" data-act="close">稍後</button><button type="button" class="primary" data-act="export">儲存</button></div>`);
 }
 
+// ── 匯入名冊 ──
+async function readRoster(f) {
+  if (/\.numbers$/i.test(f.name)) return alert('請先在 Numbers 選「檔案 → 輸出至 → Excel」，再匯入轉好的檔案。');
+  let list;
+  try {
+    const rows = /\.csv$/i.test(f.name) ? R.parseCsv(await f.text()) : await R.readXlsx(await f.arrayBuffer());
+    list = R.parseRoster(rows, today());
+  } catch { return alert('這個檔案讀不出來，請確認是 Excel（.xlsx）或 CSV 檔。'); }
+  if (!list.length) return alert('檔案裡沒有找到學生。名冊第一欄要寫學生姓名，星期寫成「Mon.」或「週一」。');
+  importForm(list);
+}
+// App 裡已有同名的學生：改為更新，只補上新的課和新的星期
+const sameName = x => state.students.find(s => s.name === x.name && !s.archived) || state.students.find(s => s.name === x.name);
+function importPlan(x) {
+  const ex = sameName(x);
+  return { ex, add: ex ? x.lessons.filter(l => !state.lessons.some(k => k.studentId === ex.id && k.date === l.date)) : x.lessons,
+    wds: ex ? x.weekdays.filter(w => !ex.slots.some(s => s.weekday === w)) : x.weekdays.length ? x.weekdays : [null] };
+}
+const dateList = ls => ls.map(l => C.shortDate(l.date) + (l.units === 0.5 ? '(半)' : '')).join('、');
+function importForm(list) {
+  const fams = R.familyHints(list);
+  const order = [1, 2, 3, 4, 5, 6, 0, null].filter(w => list.some(x => x.weekday === w));
+  const row = (x, i) => {
+    const { ex, add, wds } = importPlan(x), skip = x.lessons.length - add.length;
+    const lessons = !x.lessons.length ? '沒有未結算的課' : ex ? (add.length ? `要加入 ${C.unitText(C.sumUnits(add))}：${dateList(add)}` : '未結算的課都已在 App 中') + (skip && add.length ? `（另有 ${skip} 堂已在 App 中，略過）` : '')
+      : `未結算 ${C.unitText(C.sumUnits(add))}：${dateList(add)}`;
+    return `<div class="imp" data-i="${i}">
+    <label class="check"><input type="checkbox" name="on" value="${i}" checked><span class="grow"><strong>${esc(x.name)}</strong>${x.enName ? ` <span class="sub">${esc(x.enName)}</span>` : ''}
+      ${ex ? `<span class="tag good">更新${ex.archived ? '（已結束的學生）' : ''}</span>` : '<span class="tag mute">新增</span>'}${x.weekdays.length > 1 ? ` <span class="sub">${x.weekdays.map(w => '週' + C.WEEK[w]).join('、')}</span>` : ''}</span></label>
+    <p class="sub">${[!ex && x.birthday && `生日 ${x.birthday.replaceAll('-', '/')}`, lessons].filter(Boolean).join('　')}</p>
+    ${wds.length ? `<fieldset class="imp-set"><legend>${ex ? '新增固定上課時段' : '固定上課時段'}</legend>${wds.map(w => `<div class="slot imp-t"><select data-wd aria-label="星期"><option value="">不排</option>${[1, 2, 3, 4, 5, 6, 0].map(v => `<option value="${v}" ${v === w ? 'selected' : ''}>週${C.WEEK[v]}</option>`).join('')}</select>${timeField('', true)}</div>`).join('')}</fieldset>` : ''}
+    ${ex ? `<p class="sub imp-set">${wds.length ? '' : '固定上課時段、'}收費方式和價錢保留 App 裡的設定。</p>`
+      : `<div class="cols imp-set"><label>收費方式<select name="bill-${i}"><option value="per" ${x.billing === 'per' ? 'selected' : ''}>按月結算</option><option value="package" ${x.billing === 'package' ? 'selected' : ''}>每期 10 堂</option></select></label>
+      <label>每堂價錢（元）<input name="fee-${i}" type="number" inputmode="numeric" min="1" step="1" value="${x.fee ?? ''}"></label></div>`}</div>`;
+  };
+  const upd = list.filter(sameName).length;
+  openSheet('import', `<h1>匯入名冊</h1><p class="gap">讀到 ${list.length} 位學生${upd ? `，其中 ${upd} 位已在 App 中，會更新而不是重複新增` : ''}。請補上課時間和每堂價錢，再按「匯入」。時間不確定可以先選「未定」。</p>
+  ${order.map(w => { const g = list.map((x, i) => [x, i]).filter(([x]) => x.weekday === w); return `<fieldset class="card"><legend class="h3">${w === null ? '沒有寫星期' : `週${C.WEEK[w]}`}（${g.length} 位）</legend>
+    ${g.map(([x, i]) => row(x, i)).join('')}</fieldset>`; }).join('')}
+  ${fams.length ? `<fieldset class="card"><legend class="h3">可能是一家人</legend><p class="sub">勾選後會設為同一家長，學費通知會合併。</p>${fams.map((g, k) => `<label class="check"><input type="checkbox" name="fam" value="${k}">${esc(g.map(i => list[i].name).join('、'))}</label>`).join('')}</fieldset>` : ''}
+  <p class="sub">新增的「每期 10 堂」學生是上完再繳，每期學費＝10 × 每堂價錢，匯入後可在學生資料修改。</p>${foot('匯入')}`, { list, fams });
+}
+
 function pickFile(accept, fn) {
   const i = document.createElement('input'); i.type = 'file'; i.accept = accept;
   i.onchange = () => i.files[0] && fn(i.files[0]);
@@ -501,13 +570,17 @@ const forms = {
     if (isNew) { s = { id: C.uid(), slots: [] }; state.students.push(s); }
     for (const k of ['name', 'enName', 'parentName', 'phone', 'birthday', 'startDate', 'school', 'level', 'notes']) s[k] = fd.get(k).trim();
     s.billing = fd.get('billing'); s.units = Number(fd.get('units'));
-    if (s.billing === 'per') { s.fee = num(fd, 'fee'); s.halfFee = fd.get('halfFee') === '' ? null : num(fd, 'halfFee'); }
-    else { s.packageSize = num(fd, 'packageSize'); s.packageFee = num(fd, 'packageFee'); s.remindAt = num(fd, 'remindAt'); }
+    s.fee = num(fd, 'fee');
+    if (s.billing === 'per') s.halfFee = fd.get('halfFee') === '' ? null : num(fd, 'halfFee');
+    else {
+      Object.assign(s, { packageSize: num(fd, 'packageSize'), packageFee: num(fd, 'packageFee'), payWhen: fd.get('payWhen') });
+      if (s.payWhen === 'before') s.remindAt = num(fd, 'remindAt');
+    }
     s.slots = $$('.slot', sheet).map(r => {
       const weekday = +$('[data-day]', r).value, time = readTime(r), keep = r.dataset.id && +r.dataset.wd === weekday;
       return { id: keep ? r.dataset.id : C.uid(), weekday, time, from: keep ? r.dataset.from : slotFrom(time) };
     });
-    if (isNew && s.billing === 'package' && Number(fd.get('opening')) > 0)
+    if (isNew && s.billing === 'package' && s.payWhen === 'before' && Number(fd.get('opening')) > 0)
       state.purchases.push({ id: C.uid(), studentId: s.id, lessons: Number(fd.get('opening')), amount: 0, date: today(), opening: true });
     const mate = student(fd.get('kin'));
     if (mate) s.familyId = mate.familyId ||= C.uid(); else delete s.familyId;
@@ -534,6 +607,36 @@ const forms = {
     const n = C.moveLesson(state, pickLesson(d, true), date, time, Number(fd.get('units')), today());
     sheet.close(); save(); toast(`已調到 ${when(n)}`);
   },
+  import(fd, d) {
+    const on = fd.getAll('on').map(Number);
+    if (!on.length) return toast('請至少勾選一位學生');
+    const miss = on.filter(i => !sameName(d.list[i]) && !(Number(fd.get('fee-' + i)) > 0));
+    if (miss.length) return toast(`請填每堂價錢：${miss.map(i => d.list[i].name).join('、')}`);
+    const made = new Map(); let added = 0, updated = 0;
+    for (const i of on) {
+      const x = d.list[i], { ex, add } = importPlan(x);
+      const slots = $$(`.imp[data-i="${i}"] .imp-t`, sheet).map(r => ({ wd: $('[data-wd]', r).value, time: readTime(r) }))
+        .filter((r, k, a) => r.wd !== '' && a.findIndex(o => o.wd === r.wd) === k)
+        .map(r => ({ id: C.uid(), weekday: +r.wd, time: r.time, from: slotFrom(r.time) }));
+      let s = ex;
+      if (ex) { ex.slots.push(...slots.filter(n => !ex.slots.some(o => o.weekday === n.weekday))); updated++; }
+      else {
+        const fee = num(fd, 'fee-' + i);
+        s = { id: C.uid(), name: x.name, enName: x.enName, birthday: x.birthday, startDate: x.startDate || today(), notes: x.notes,
+          parentName: '', phone: '', school: '', level: '', units: 1, billing: fd.get('bill-' + i), fee, halfFee: null,
+          packageSize: 10, packageFee: fee * 10, payWhen: 'after', remindAt: 1, slots };
+        state.students.push(s); added++;
+      }
+      made.set(i, s);
+      for (const l of add) state.lessons.push(C.newLesson(s, l.date, s.slots.find(o => o.weekday === C.weekdayOf(l.date))?.time || '', 'present', null, l.units));
+    }
+    for (const k of fd.getAll('fam')) {
+      const ss = d.fams[k].map(i => made.get(i)).filter(Boolean), id = ss.find(s => s.familyId)?.familyId || C.uid();
+      if (ss.length > 1) ss.forEach(s => s.familyId = id);
+    }
+    sheet.close(); view = { ...freshView(), tab: 'students' }; save(); scrollTo(0, 0);
+    toast([added && `新增 ${added} 位`, updated && `更新 ${updated} 位`].filter(Boolean).join('、') + '學生');
+  },
   review(fd, d) {
     for (const id of d.ids) Object.assign(lesson(id), { status: fd.get('s-' + id), auto: false });
     sheet.close(); save();
@@ -552,7 +655,7 @@ const forms = {
     state.lessons.push(...made); view.date = date; sheet.close(); save(); toast(`已加入 ${made.length} 堂課`);
   },
   buy(fd, d) {
-    state.purchases.push({ id: C.uid(), studentId: d.id, lessons: num(fd, 'lessons'), amount: num(fd, 'amount'), date: fd.get('date') });
+    state.purchases.push({ id: C.uid(), studentId: d.id, lessons: Number(fd.get('lessons')), amount: num(fd, 'amount'), date: fd.get('date') });
     sheet.close(); save(); toast('已記錄續繳');
   },
   adjust(fd, d) {
@@ -604,7 +707,7 @@ const acts = {
   pick({ id }) { pickStudent(id); },
   'open-student'({ id }) { view.student = id; render(); scrollTo(0, 0); },
   'edit-student'({ id }) { studentForm(id && student(id)); },
-  'toggle-archived'() { view.showArchived = !view.showArchived; render(); },
+  'toggle-archived'() { view.showArchived = !view.showArchived; $('#slist').innerHTML = studentList(); },
   'add-slot'() { $('#slots').insertAdjacentHTML('beforeend', slotRow()); },
   'del-slot'(_, el) { el.closest('.slot').remove(); },
   archive({ id }) {
@@ -642,11 +745,13 @@ const acts = {
     <label>說明（會寫在通知裡）<input name="adjustNote" value="${esc(b.adjustNote)}" placeholder="例：教材費、優惠"></label>${foot('儲存')}`, { id, month: view.month });
   },
   buy({ id }) {
-    const s = student(id);
-    openSheet('buy', `<h1>${esc(s.name)} 續繳</h1><label>收款日<input name="date" type="date" value="${today()}" required></label>
-    <div class="cols"><label>堂數<input name="lessons" type="number" inputmode="numeric" min="1" step="1" value="${s.packageSize || ''}" required></label><label>金額（元）<input name="amount" type="number" inputmode="numeric" min="0" step="1" value="${s.packageFee || ''}" required></label></div>${foot('記錄')}`, { id });
+    const s = student(id), p = C.packageNotice(state, s, C.monthOf(today()));
+    // 上完再繳：預設收已上完、還沒繳的堂數（不滿一期就按比例）
+    const n = p.after && p.owed ? p.owed : s.packageSize || '', amt = p.after && p.owed ? Math.round(p.owed / p.size * (s.packageFee || 0)) : s.packageFee || '';
+    openSheet('buy', `<h1>${esc(s.name)} ${p.after ? '收學費' : '續繳'}</h1><label>收款日<input name="date" type="date" value="${today()}" required></label>
+    <div class="cols"><label>堂數<input name="lessons" type="number" inputmode="decimal" min="0.5" step="0.5" value="${n}" required></label><label>金額（元）<input name="amount" type="number" inputmode="numeric" min="0" step="1" value="${amt}" required></label></div>${foot('記錄')}`, { id });
   },
-  'del-buy'({ id }) { if (!confirm('刪除這筆預繳紀錄？剩餘堂數會跟著減少。')) return; state.purchases = state.purchases.filter(p => p.id !== id); save(); },
+  'del-buy'({ id }) { if (!confirm('刪除這筆繳費紀錄？已繳堂數會跟著減少。')) return; state.purchases = state.purchases.filter(p => p.id !== id); save(); },
   close() { sheet.close(); },
   theme({ v }) { state.settings.theme = { preset: v }; applyTheme(); const y = scrollY; save(); scrollTo(0, y); },
   auto({ v }) { state.settings.autoExport = v; const y = scrollY; save(); scrollTo(0, y); },
@@ -658,6 +763,7 @@ const acts = {
   },
   async 'del-photo'({ v }) { if (!confirm('移除這張照片？')) return; try { await setPhoto(v, ''); render(); } catch { toast('移除失敗，請再試一次'); } },
   export: exportFiles,
+  import() { pickFile('.xlsx,.csv,.numbers,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', readRoster); },
   restore() {
     pickFile('.json,application/json', async f => {
       let s;
@@ -681,6 +787,12 @@ document.addEventListener('submit', e => { e.preventDefault(); forms[e.target.da
 document.addEventListener('input', e => {
   const t = e.target;
   if (t.name === 'find') findList(t.value);
+  else if (t.name === 'sq') { view.q = t.value; $('#slist').innerHTML = studentList(); }
+  else if (t.form?.dataset.form === 'student' && ['fee', 'packageSize', 'packageFee'].includes(t.name)) {
+    const pf = t.form.elements.packageFee;
+    if (t.name === 'packageFee') delete pf.dataset.auto;
+    else if ('auto' in pf.dataset) pf.value = (+t.form.elements.fee.value || 0) * (+t.form.elements.packageSize.value || 0) || '';
+  }
   else if (t.matches('[data-color]')) applyTheme({ preset: 'custom', accent: $('[name=accent]').value, bg: $('[name=bg]').value });
 });
 document.addEventListener('keydown', e => {
@@ -689,8 +801,9 @@ document.addEventListener('keydown', e => {
 });
 document.addEventListener('change', e => {
   const t = e.target, form = t.closest('form')?.dataset.form;
-  if (t.matches('[data-m]')) { const x = $('[data-mx]', t.parentNode); x.hidden = x.disabled = t.value !== 'x'; if (!x.hidden) x.focus(); }
-  else if (t.name === 'billing') syncBilling();
+  if (t.matches('[data-h]')) { const m = $('[data-m]', t.parentNode); if (t.value && !m.value) m.value = '00'; } // 選了小時，分預設 00
+  else if (t.matches('[data-m]')) { const x = $('[data-mx]', t.parentNode); x.hidden = x.disabled = t.value !== 'x'; if (!x.hidden) x.focus(); }
+  else if (t.name === 'billing' || t.name === 'payWhen') syncBilling();
   else if (form === 'lesson' && t.name === 'units') refee(Number(t.value));
   else if (form === 'move' && t.name === 'date') $('#busy').textContent = t.value ? busy(t.value) : '';
   else if (form === 'add-lesson' && t.name === 'sid') pickStudent(t.value);

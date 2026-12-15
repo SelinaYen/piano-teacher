@@ -82,6 +82,7 @@ textarea { min-height:76px; resize:vertical; }
 .time { display:flex; gap:6px; flex:1 1 190px; min-width:0; }
 .time { align-items:center; }
 .time > select, .time > input { flex:1; padding:8px; }
+.time > select[data-h] { flex:0 0 88px; }
 .slot { display:flex; flex-wrap:wrap; gap:6px; margin-bottom:8px; }
 .slot > select { flex:0 0 82px; padding:8px; }
 .slot > button { flex:none; }
@@ -140,6 +141,19 @@ button.dn { width:100%; min-height:32px; padding:0; border:0; background:none; f
 .wev.planned { border-style:dashed; background:var(--card); color:var(--accent-text); }
 .wev.leave, .wev.cancel, .wev.moved { background:var(--bg); border-color:var(--line); color:var(--sub); }
 .sr { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); }
+.imp { padding:10px 0; border-top:1px solid var(--line); }
+.imp p { margin:0 0 6px 32px; }
+.imp-set { margin:0 0 0 32px; }
+.imp-set legend { font-size:14px; }
+.imp .slot { margin-bottom:4px; }
+.imp .cols label { margin-bottom:6px; }
+legend.h3 { font-size:17px; font-weight:700; margin-bottom:6px; }
+.untimed { padding:2px; border-bottom:1px solid var(--line); background:var(--bg); }
+.untimed::before { content:"未定"; display:block; font-size:11px; color:var(--sub); text-align:center; line-height:18px; }
+.uev { display:block; width:100%; min-height:0; height:22px; padding:0 1px; margin-bottom:2px; border-radius:5px; font-size:12px; font-weight:400; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; background:var(--tint); border:1px solid var(--accent); }
+.uev.present { background:var(--accent); color:var(--on-accent); }
+.uev.absent { border:2px solid var(--due); color:var(--due); }
+.uev.leave, .uev.moved, .uev.cancel { color:var(--sub); text-decoration:line-through; border-color:var(--line); }
 [hidden] { display:none !important; }
 #toast { position:fixed; left:50%; bottom:calc(env(safe-area-inset-bottom) + 80px); transform:translateX(-50%); background:var(--ink); color:var(--bg); padding:10px 16px; border-radius:10px; opacity:0; pointer-events:none; transition:opacity .15s; width:max-content; max-width:90vw; z-index:9; }
 #toast.on { opacity:1; }
