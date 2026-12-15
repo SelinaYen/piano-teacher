@@ -311,7 +311,7 @@ function vSettings() {
     <div class="btns"><button class="primary" data-act="export">立即存檔</button><button data-act="restore">從備份還原</button></div></div>
   <h2>匯入學生名冊</h2>
   <div class="card"><p>從 Excel 或 CSV 一次新增多位學生。名冊依星期分組，每列寫「中文名/英文名 (生日)」，名字後加 * 代表按月結算；1～5 欄是還沒結算的上課日期，「起始日」欄會放進備註。</p>
-    <p class="sub">Numbers 的檔案請先用「檔案 → 輸出至 → Excel」轉檔。匯入前會先讓你確認。</p>
+    <p class="sub">Numbers 的檔案請先轉成 Excel：Mac 選「檔案 → 輸出至 → Excel」，iPhone／iPad 按「⋯ → 匯出 → Excel」。匯入前會先讓你確認。</p>
     <button class="wide top" data-act="import">選擇名冊檔案</button></div>`;
 }
 
@@ -515,6 +515,8 @@ async function readRoster(f) {
   if (/\.numbers$/i.test(f.name)) return alert('請先在 Numbers 選「檔案 → 輸出至 → Excel」，再匯入轉好的檔案。');
   let list;
   try {
+    if (!/\.csv$/i.test(f.name) && typeof DecompressionStream === 'undefined')
+      return alert('這台裝置的系統版本太舊，讀不了 Excel 檔。請更新系統，或把名冊改存成 CSV 再匯入。');
     const rows = /\.csv$/i.test(f.name) ? R.parseCsv(await f.text()) : await R.readXlsx(await f.arrayBuffer());
     list = R.parseRoster(rows, today());
   } catch { return alert('這個檔案讀不出來，請確認是 Excel（.xlsx）或 CSV 檔。'); }
@@ -553,9 +555,15 @@ function importForm(list) {
   <p class="sub">新增的「每期 10 堂」學生是上完再繳，每期學費＝10 × 每堂價錢，匯入後可在學生資料修改。</p>${foot('匯入')}`, { list, fams });
 }
 
+// iPhone 的 Safari 要把選檔元件放進頁面裡才會跳出選檔畫面、選完才會通知，所以先放進去，選完再移除
 function pickFile(accept, fn) {
-  const i = document.createElement('input'); i.type = 'file'; i.accept = accept;
-  i.onchange = () => i.files[0] && fn(i.files[0]);
+  $('#picker')?.remove();
+  const i = Object.assign(document.createElement('input'), { type: 'file', accept, id: 'picker' });
+  i.style.cssText = 'position:fixed;left:0;top:0;width:1px;height:1px;opacity:0;pointer-events:none';
+  i.setAttribute('aria-hidden', 'true'); i.tabIndex = -1;
+  i.addEventListener('change', () => { const f = i.files[0]; i.remove(); if (f) fn(f); });
+  i.addEventListener('cancel', () => i.remove());
+  document.body.append(i);
   i.click();
 }
 
@@ -763,7 +771,7 @@ const acts = {
   },
   async 'del-photo'({ v }) { if (!confirm('移除這張照片？')) return; try { await setPhoto(v, ''); render(); } catch { toast('移除失敗，請再試一次'); } },
   export: exportFiles,
-  import() { pickFile('.xlsx,.csv,.numbers,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', readRoster); },
+  import() { pickFile('.xlsx,.csv', readRoster); },
   restore() {
     pickFile('.json,application/json', async f => {
       let s;
