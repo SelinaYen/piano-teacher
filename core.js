@@ -297,7 +297,10 @@ export function notice(state, g) {
       if (per.paid) notes.push(`已繳：${money(per.paid)}`);
     }
     if (pkg?.after) {
-      if (pkg.needRenew) calc.push(`${pkg.renewLessons} 堂（${pkg.periods > 1 ? `${pkg.periods} 期` : '1 期'}）：${money(pkg.renewAmount)}`);
+      if (pkg.needRenew) {
+        calc.push(`${pkg.renewLessons} 堂（${pkg.periods > 1 ? `${pkg.periods} 期` : '1 期'}）：${money(pkg.renewAmount)}`);
+        notes.push(`已上滿 ${pkg.renewLessons} 堂，請繳交${pkg.periods > 1 ? '' : '本期'}學費 ${money(pkg.renewAmount)}`);
+      }
       if (pkg.progress > 0 || !pkg.needRenew) notes.push(`${pkg.needRenew ? '下一期' : '本期'}已上 ${+pkg.progress.toFixed(1)}／${pkg.size} 堂`);
     } else if (pkg) {
       if (pkg.charged.length) notes.push(`本月扣 ${unitText(sumUnits(pkg.charged))}`);
@@ -307,9 +310,10 @@ export function notice(state, g) {
     const amount = (per?.due || 0) + (pkg?.needRenew ? pkg.renewAmount : 0);
     const feeText = amount < 0 ? `溢收 ${money(-amount)}` : amount ? money(amount)
       : per?.paid ? '已繳清' : pkg?.after ? `已上 ${+pkg.progress.toFixed(1)}／${pkg.size}` : pkg ? `剩 ${unitText(pkg.left)}` : money(0);
-    // 上完再繳：列出這次收費的那幾堂（可能跨月）；其他列出本月計費的課
-    const shown = [...(per?.charged || []), ...(pkg?.after ? (pkg.needRenew ? pkg.billed : []) : pkg?.charged || [])].sort(byTime);
-    return { name: fullName(s), dates: shown.map(lessonLabel), calc, notes, amount, feeText };
+    // 上完再繳：上滿一期列出這次收費的那幾堂，還沒滿就列出所有未結算的課（都可能跨月）；其他列出本月計費的課
+    const shown = [...(per?.charged || []), ...(pkg?.after ? (pkg.needRenew ? pkg.billed : pkg.unpaid) : pkg?.charged || [])].sort(byTime);
+    return { name: fullName(s), dates: shown.map(lessonLabel), calc, notes, amount, feeText,
+      empty: pkg?.after && !per?.charged.length ? '目前沒有未結算的課' : '本月沒有上課' };
   });
   const total = rows.reduce((n, r) => n + r.amount, 0);
   return {
@@ -321,7 +325,7 @@ export function notice(state, g) {
 
 export function noticeText(n) {
   const out = [`${n.greet}：`, '', n.title];
-  for (const r of n.rows) out.push('', `【${r.name}】`, `上課：${r.dates.join('、') || '無'}`, ...r.calc, ...r.notes, `小計：${r.feeText}`);
+  for (const r of n.rows) out.push('', `【${r.name}】`, `上課：${r.dates.join('、') || r.empty || '無'}`, ...r.calc, ...r.notes, `小計：${r.feeText}`);
   out.push('', `應繳合計：${n.totalText}`);
   if (n.pay) out.push('', n.pay);
   out.push('', n.closing);

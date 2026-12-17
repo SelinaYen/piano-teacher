@@ -34,17 +34,20 @@ export function drawNotice(n, c) {
     for (const r of n.rows) {
       font(34, true);
       const names = wrap(r.name, 250 - PAD * 2 + 10), fees = wrap(r.feeText, FW - PAD);
-      font(34); const ds = wrap(r.dates.join('、') || '本月沒有上課', col[2] - col[1] - PAD, '、');
-      font(27); const notes = r.notes.flatMap(x => wrap(x, M + T - col[1] - PAD * 2));
+      font(34); const ds = wrap(r.dates.join('、') || r.empty || '本月沒有上課', col[2] - col[1] - PAD, '、');
+      // 「已上滿 N 堂，請繳交…」是要提醒家長的話，放大、用醒目的顏色
+      const notes = r.notes.flatMap(x => { const hot = /^已上滿/.test(x); font(hot ? 32 : 27, hot); return wrap(x, M + T - col[1] - PAD * 2).map(s => ({ s, hot, lh: hot ? 46 : 38 })); });
+      const nh = notes.reduce((a, n) => a + n.lh, 0);
       const mid = Math.max(names.length, ds.length, fees.length) * 48;
-      const h = Math.max(mid, names.length * 48) + (notes.length ? notes.length * 38 + 8 : 0) + PAD * 2;
+      const h = Math.max(mid, names.length * 48) + (notes.length ? nh + 8 : 0) + PAD * 2;
       fill(M, y, T, h, c.card); fill(M, y, 250, h, c.tint); fill(M, y + h - 2, T, 2, c.line);
       const top = y + PAD + 36;
       font(34, true);
       names.forEach((s, i) => text(s, col[0] + PAD, top + i * 48, c.ink));
       fees.forEach((s, i) => text(s, right, top + i * 48, c.ink, 'right'));
       font(34); ds.forEach((s, i) => text(s, col[1] + PAD, top + i * 48, c.ink));
-      font(27); notes.forEach((s, i) => text(s, col[1] + PAD, y + PAD + mid + 30 + i * 38, c.sub));
+      let ny = y + PAD + mid + 30;
+      for (const n of notes) { font(n.hot ? 32 : 27, n.hot); text(n.s, col[1] + PAD, ny + (n.hot ? 4 : 0), n.hot ? c.due : c.sub); ny += n.lh; }
       y += h;
     }
     fill(M, y, T, 86, c.tint); font(38, true);

@@ -239,6 +239,7 @@ test('每期上完再繳：上滿一期才收，列出那幾堂，收款後歸�
   let p = C.packageNotice(s, b, '2026-11');
   assert.equal(p.needRenew, false); assert.equal(p.progress, 1.5);
   assert.match(msg(s, 'b', '2026-11'), /本期已上 1.5／3 堂/);
+  assert.match(msg(s, 'b', '2026-12'), /上課：11\/3、11\/17（半）/); // 還沒滿一期，列出所有未結算的課（跨月）
   add(s, 'b', '2026-11-24', 'absent'); add(s, 'b', '2026-12-01', 'present'); add(s, 'b', '2026-12-08', 'present');
   p = C.packageNotice(s, b, '2026-12');
   assert.equal(p.periods, 1); assert.equal(p.renewAmount, 3000); assert.equal(p.progress, 1.5);
@@ -246,11 +247,14 @@ test('每期上完再繳：上滿一期才收，列出那幾堂，收款後歸�
   const m = msg(s, 'b', '2026-12');
   assert.match(m, /11\/3、11\/17（半）、11\/24（曠課）/); assert.match(m, /3 堂（1 期）：NT\$3,000/); assert.match(m, /下一期已上 1.5／3 堂/);
   assert.match(m, /應繳合計：NT\$3,000/);
+  assert.match(m, /已上滿 3 堂，請繳交本期學費 NT\$3,000/);
   const g = C.feeGroups(s, '2026-12').find(x => x.key === 'b');
   assert.deepEqual(g.items.map(x => [x.type, x.amount, x.lessons]), [['renew', 3000, 3]]);
   s.purchases.push({ id: 'q', studentId: 'b', lessons: 3, amount: 3000, date: '2026-12-09' });
   p = C.packageNotice(s, b, '2026-12');
   assert.equal(p.needRenew, false); assert.deepEqual(p.unpaid.map(l => l.date), ['2026-12-01', '2026-12-08']);
+  s.purchases.push({ id: 'r', studentId: 'b', lessons: 3, amount: 3000, date: '2026-12-10' }); s.lessons = s.lessons.filter(l => l.date < '2026-12');
+  assert.match(msg(s, 'b', '2026-12'), /上課：目前沒有未結算的課/);
 });
 
 test('舊的預繳學生升級後仍是先繳；時間未定排在最後；搜尋含已結束學生', () => {

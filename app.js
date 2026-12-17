@@ -238,19 +238,33 @@ function groupCard(g) {
     ${many ? `<div class="row between"><h3 class="grow">${esc(g.parentName || g.members[0].student.name)} 一家</h3><strong class="num">合計 ${C.money(g.due)}</strong></div>` : ''}
     ${g.members.map(m => memberRow(m)).join('')}
     ${rv ? `<p class="warn tag">含 ${rv} 堂曠課待核對</p>` : ''}
-    ${g.changed ? '<p class="warn tag">通知後金額有變動，請再通知一次</p>' : g.notifiedAt ? `<p class="sub">${C.shortDate(g.notifiedAt)} 已通知</p>` : ''}
-    <div class="btns top"><button class="${!g.notifiedAt || g.changed ? 'primary' : ''}" data-act="notify" data-key="${g.key}">通知家長</button>
-    ${g.items.some(x => x.amount > 0) ? `<button data-act="collect" data-key="${g.key}">${many ? '全家收款' : '收款'}</button>` : ''}</div></div>`;
+    ${groupAction(g)}</div>`;
+}
+// 卡片底部只放「現在該做的事」：還沒通知→通知家長；已通知→收款；收齊→已收款
+// 每張卡片都有「通知家長」和「收款」兩個按鈕；上面一行寫狀態，該做的那一個用深色
+function groupAction(g) {
+  const due = g.items.some(x => x.amount > 0), ids = g.members.map(m => m.student.id);
+  const going = g.members.some(m => m.pkg?.after && m.pkg.progress > 0); // 每期上完再繳、還沒上滿：每月仍要通知家長目前上了幾堂
+  const paid = [...g.members.filter(m => m.per?.paid > 0).map(m => m.per.bill.paidAt || ''),
+    ...state.purchases.filter(p => ids.includes(p.studentId) && !p.opening && C.monthOf(p.date) === g.month).map(p => p.date)].sort().pop();
+  const status = g.changed ? '<p class="warn tag top">通知後金額有變動，請再通知一次</p>'
+    : due ? (g.notifiedAt ? `<p class="sub top">${C.shortDate(g.notifiedAt)} 已通知，等待收款</p>` : '')
+    : paid !== undefined ? `<p class="top"><span class="tag good">已收款${paid ? `　${C.shortDate(paid)}` : ''}</span></p>`
+    : going ? (g.notifiedAt ? `<p class="sub top">${C.shortDate(g.notifiedAt)} 已通知上課進度</p>` : '')
+    : '<p class="sub top">目前不用收費</p>';
+  const tell = due ? !g.notifiedAt || g.changed : going && !g.notifiedAt, take = due; // 深色＝這件事還沒做
+  return `${status}<div class="btns top"><button class="${tell ? 'primary' : ''}" data-act="notify" data-key="${g.key}">通知家長</button>
+    <button class="${take ? 'primary' : ''}" data-act="collect" data-key="${g.key}">${g.members.length > 1 ? '全家收款' : '收款'}</button></div>`;
 }
 function memberRow({ student: s, per: b, pkg: p }) {
   const tags = [];
   if (b) tags.push(b.due > 0 ? `<span class="tag due">${b.paid ? `差 ${C.money(b.due)}` : '未繳'}</span>` : b.due < 0 ? `<span class="tag warn">溢收 ${C.money(-b.due)}</span>` : b.paid ? '<span class="tag good">已繳清</span>' : '<span class="tag mute">免繳</span>');
   if (p?.needRenew) tags.push(`<span class="tag due">${p.after ? '該收學費了' : '該續繳了'}</span>`);
   const charged = [...(b?.charged || []), ...(p?.after ? p.unpaid : p?.charged || [])];
-  return `<button class="member" data-act="fee-student" data-id="${s.id}">
+  return `<button class="member" data-act="fee-student" data-id="${s.id}" aria-label="${esc(s.name)} 的上課明細"><span class="grow">
     <span class="row between"><strong class="grow">${esc(s.name)}</strong><strong class="num">${b ? C.money(b.amount) : p.after ? (p.needRenew ? C.money(p.renewAmount) : `已上 ${+p.progress.toFixed(1)}／${p.size}`) : `剩 ${C.unitText(p.left)}`}</strong></span>
     <span class="row between"><span class="sub grow">${p?.after && charged.length ? '未結算：' : ''}${charged.map(C.lessonLabel).join('、') || (p?.after ? '沒有未結算的課' : '沒有計費的課')}${b?.adjust ? `，${esc(b.bill.adjustNote || '調整')} ${C.money(b.adjust)}` : ''}</span><span>${tags.join('　')}</span></span>
-    <span class="more">看上課明細 ›</span></button>`;
+    <span class="more">看上課明細</span></span><span class="chev" aria-hidden="true">›</span></button>`;
 }
 
 function vFeeStudent() {
@@ -460,7 +474,9 @@ async function notifyForm(key) {
   notifyFile = new File([blob], `學費-${month}-${who}.png`, { type: 'image/png' });
   URL.revokeObjectURL(notifyUrl); notifyUrl = URL.createObjectURL(blob);
   const can = !!navigator.canShare?.({ files: [notifyFile] });
+  const adj = g.members.filter(m => m.per);
   openSheet('notify', `<h1>通知家長</h1><img class="preview" src="${notifyUrl}" alt="學費通知圖片">
+  ${adj.length ? `<div class="btns gap">${adj.map(m => `<button type="button" data-act="adjust" data-id="${m.student.id}" data-back="${g.key}">${adj.length > 1 ? `調整${esc(m.student.name)}的金額` : '調整金額'}</button>`).join('')}</div>` : ''}
   <p class="sub">${can ? '按「分享圖片」後選 LINE，再選家長的聊天室。' : '按「下載圖片」，再到 LINE 傳給家長。'}</p>
   <details><summary>文字版</summary><textarea name="msg" rows="12" aria-label="文字版通知">${esc(C.noticeText(n))}</textarea><button type="button" class="wide" data-act="copy">複製文字</button></details>
   <div class="btns top">${can ? '<button type="button" data-act="dl-notice">下載圖片</button>' : ''}<button type="button" data-act="told">標記已通知</button></div>
@@ -668,7 +684,8 @@ const forms = {
   },
   adjust(fd, d) {
     Object.assign(bill(d.id, d.month, 'per'), { adjust: num(fd, 'adjust'), adjustNote: fd.get('adjustNote').trim() });
-    sheet.close(); save(); toast('已儲存');
+    save(); toast('已儲存');
+    if (d.back && group(d.back)) notifyForm(d.back); else sheet.close(); // 從通知畫面來的，改完回到通知預覽
   },
   collect(fd, d) {
     const picked = fd.getAll('i').map(i => d.items[i]);
@@ -745,12 +762,12 @@ const acts = {
     try { await navigator.clipboard.writeText(ta.value); } catch { ta.select(); document.execCommand('copy'); }
     toast('已複製');
   },
-  collect({ key }) { collectForm(key); },
+  collect({ key }) { if (!group(key).items.length) return toast('目前沒有要收的學費'); collectForm(key); },
   unpaid({ id }) { if (!confirm('取消這筆收款紀錄？')) return; Object.assign(bill(id, view.month, 'per'), { paid: 0, paidAt: '' }); save(); },
-  adjust({ id }) {
+  adjust({ id, back }) {
     const b = state.bills[C.billKey(id, view.month, 'per')] || {};
     openSheet('adjust', `<h1>調整 ${esc(student(id).name)} 的學費</h1><label>調整金額（折扣填負數，例如 -200）<input name="adjust" type="number" step="1" value="${b.adjust || 0}" required></label>
-    <label>說明（會寫在通知裡）<input name="adjustNote" value="${esc(b.adjustNote)}" placeholder="例：教材費、優惠"></label>${foot('儲存')}`, { id, month: view.month });
+    <label>說明（會寫在通知裡）<input name="adjustNote" value="${esc(b.adjustNote)}" placeholder="例：教材費、優惠"></label>${back ? `<div class="foot btns"><button type="button" data-act="notify" data-key="${back}">返回</button><button class="primary">儲存</button></div>` : foot('儲存')}`, { id, month: view.month, back });
   },
   buy({ id }) {
     const s = student(id), p = C.packageNotice(state, s, C.monthOf(today()));

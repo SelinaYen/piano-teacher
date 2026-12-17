@@ -43,10 +43,11 @@ p .big { font-size:24px; }
 .pre { white-space:pre-wrap; }
 .empty { text-align:center; padding:40px 16px; color:var(--sub); }
 .empty button { margin-top:12px; }
-.member { display:block; width:100%; text-align:left; font-weight:400; border:0; border-radius:0; background:none; padding:8px 0; }
+.member { display:flex; align-items:center; gap:8px; width:100%; text-align:left; font-weight:400; border:0; border-radius:0; background:none; padding:10px 0; }
+.chev { flex:none; font-size:34px; line-height:1; color:var(--accent-text); padding-left:4px; }
 .member + .member, .row + .member { border-top:1px solid var(--line); }
 .member .row { align-items:flex-start; }
-.more { font-size:14px; color:var(--accent-text); }
+.more { display:inline-block; margin-top:4px; font-size:18px; font-weight:700; color:var(--accent-text); }
 
 /* 今日頁上方的工作室橫幅 */
 .banner { display:flex; align-items:flex-end; gap:14px; margin:calc(-20px - env(safe-area-inset-top)) -16px 20px; padding:calc(env(safe-area-inset-top) + 64px) 16px 14px; }
