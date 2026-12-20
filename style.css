@@ -159,3 +159,23 @@ legend.h3 { font-size:17px; font-weight:700; margin-bottom:6px; }
 #toast { position:fixed; left:50%; bottom:calc(env(safe-area-inset-bottom) + 80px); transform:translateX(-50%); background:var(--ink); color:var(--bg); padding:10px 16px; border-radius:10px; opacity:0; pointer-events:none; transition:opacity .15s; width:max-content; max-width:90vw; z-index:9; }
 #toast.on { opacity:1; }
 @media (prefers-reduced-motion:reduce) { #toast { transition:none; } }
+
+/* 簽到 iPad */
+body[data-tab=kiosk] main { max-width:900px; padding-bottom:calc(env(safe-area-inset-bottom) + 24px); }
+.khead { display:flex; justify-content:space-between; align-items:flex-end; gap:12px; margin-bottom:8px; }
+.khead h1 { margin:0; }
+.kgrid { display:grid; grid-template-columns:repeat(auto-fill,minmax(200px,1fr)); gap:12px; }
+.kname { display:flex; flex-direction:column; align-items:flex-start; gap:2px; min-height:96px; padding:14px 16px; text-align:left; font-size:22px; border-radius:14px; }
+.kname strong { font-size:24px; line-height:1.25; }
+.kname.done { border-color:var(--good); }
+.kfoot { display:flex; justify-content:space-between; align-items:flex-end; gap:12px; margin-top:28px; }
+.kqr { display:flex; flex-direction:column; align-items:center; gap:4px; padding:8px; min-height:0; font-weight:400; background:#fff; }
+.kqr #qr { display:block; width:200px; height:200px; }
+.kqr.big #qr { width:min(80vw,62vh); height:min(80vw,62vh); }
+.kqr svg { display:block; width:100%; height:100%; }
+.kqr .sub { color:#555; }
+.kteach { flex:none; }
+canvas.pad { display:block; width:100%; height:260px; background:#fff; border:2px dashed var(--line); border-radius:12px; touch-action:none; margin:6px 0 12px; }
+.ksig { display:block; height:56px; max-width:100%; margin-top:6px; background:#fff; border:1px solid var(--line); border-radius:6px; }
+.cam { background:#000; border-radius:12px; overflow:hidden; aspect-ratio:3/4; max-height:56dvh; margin:0 auto; }
+.cam video { display:block; width:100%; height:100%; object-fit:cover; }

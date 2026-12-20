@@ -4,6 +4,8 @@ import { photos, photoOk, loadPhotos, setPhoto, shrink } from './photos.js';
 import { drawNotice } from './notice-image.js';
 import { workbook, sheets } from './xlsx.js';
 import * as R from './roster.js';
+import * as K from './checkin.js';
+import * as Kiosk from './kiosk.js';
 
 const KEY = 'piano-teacher';
 const $ = (s, r = document) => r.querySelector(s);
@@ -94,6 +96,7 @@ function vToday() {
     <button data-act="day" data-v="${today()}" ${isToday ? 'disabled' : ''}>今天</button>
     <button data-act="day" data-v="${C.addDays(d, 1)}">後一天</button></div>
   ${isToday ? noTimeNotice() : ''}
+  ${isToday && state.settings.checkin?.key ? '<button class="wide gap" data-act="scan">讀取 iPad 簽到</button>' : ''}
   ${auto ? `<div class="notice row between"><span>有 ${auto} 堂沒按出席，已算曠課</span><button class="link" data-act="review">核對</button></div>` : ''}
   ${late.length ? `<div class="notice row between"><span>有 ${late.length} 堂課還沒記錄</span><button class="link" data-act="day" data-v="${late[0].date}">去補 ${C.shortDate(late[0].date)}</button></div>` : ''}
   ${C.dayItems(state, d).map(lessonCard).join('') || '<div class="empty">這天沒有排課</div>'}
@@ -118,11 +121,12 @@ function lessonCard(x) {
     : editBtn(l) + (st === 'leave' ? move : '');
   return `<div class="card">
     <div class="row between"><h3 class="grow"><span class="num">${esc(C.timeText(x.time))}</span>　${esc(x.student.name)}　${unitTag(l || { units: x.student.units ?? 1 })}</h3>${l ? statusTag(l) : `<span class="tag mute">${x.date > today() ? '已排課' : '未記錄'}</span>`}</div>
-    ${l && moveNote(l) ? `<p class="sub">${moveNote(l)}</p>` : ''}
+    ${l && moveNote(l) ? `<p class="sub">${moveNote(l)}</p>` : ''}${signNote(l)}
     ${note ? `<p class="note"><span class="warn tag">上次提醒</span>　<span class="pre">${esc(note.nextNote)}</span></p>` : ''}
     ${l ? lessonNotes(l) : ''}
     <div class="btns top">${btns}</div></div>`;
 }
+const signNote = l => l?.signedAt ? `<p class="sub">iPad 簽到 <span class="num">${esc(l.signedAt)}</span>${l.signedBy === 'parent' ? '（家長代簽）' : ''}</p>` : '';
 const editBtn = l => `<button data-act="edit-lesson" data-id="${l.id}">${l.progress || l.homework || l.nextNote ? '修改紀錄' : '寫上課紀錄'}</button>`;
 
 // ── 課表 ──
@@ -171,7 +175,7 @@ function weekGrid(mon) {
 
 const lessonNotes = l => [['學習狀況', l.progress], ['作業', l.homework], ['下次提醒', l.nextNote]].filter(x => x[1])
   .map(([t, v]) => `<span class="line"><span class="sub">${t}</span><br><span class="pre">${esc(v)}</span></span>`).join('');
-const lessonRow = l => `<button class="card" data-act="edit-lesson" data-id="${l.id}"><span class="row between"><span class="grow"><strong class="num">${dayName(l.date)} ${esc(C.timeText(l.time))}</strong>　${unitTag(l)}</span>${statusTag(l)}</span>${moveNote(l) ? `<span class="sub">${moveNote(l)}</span>` : ''}${lessonNotes(l)}</button>`;
+const lessonRow = l => `<button class="card" data-act="edit-lesson" data-id="${l.id}"><span class="row between"><span class="grow"><strong class="num">${dayName(l.date)} ${esc(C.timeText(l.time))}</strong>　${unitTag(l)}</span>${statusTag(l)}</span>${moveNote(l) ? `<span class="sub">${moveNote(l)}</span>` : ''}${l.signedAt ? `<span class="sub line">iPad 簽到 ${esc(l.signedAt)}${l.signedBy === 'parent' ? '（家長代簽）' : ''}</span>` : ''}${lessonNotes(l)}</button>`;
 
 const slotText = s => s.slots.map(x => `週${C.WEEK[x.weekday]} ${C.timeText(x.time)}`).join('、') || '未排固定時段';
 const pkgState = s => { const p = C.packageNotice(state, s, C.monthOf(today())); return p.after ? `已上 ${+p.progress.toFixed(1)}／${p.size} 堂${p.periods ? `，${p.periods} 期待收` : ''}` : `剩 ${C.unitText(p.left)}`; };
@@ -323,10 +327,99 @@ function vSettings() {
     <p class="sub">${last ? `上次存檔：${+last.slice(0, 4)}/${dayName(last)}` : '還沒有存過檔'}</p>
     <fieldset class="top"><legend>提醒方式</legend><div class="seg" role="group"><button data-act="auto" data-v="weekly" aria-pressed="${st.autoExport === 'weekly'}">每週提醒儲存</button><button data-act="auto" data-v="manual" aria-pressed="${st.autoExport !== 'weekly'}">手動匯出</button></div></fieldset>
     <div class="btns"><button class="primary" data-act="export">立即存檔</button><button data-act="restore">從備份還原</button></div></div>
+  ${checkinSettings()}
   <h2>匯入學生名冊</h2>
   <div class="card"><p>從 Excel 或 CSV 一次新增多位學生。名冊依星期分組，每列寫「中文名/英文名 (生日)」，名字後加 * 代表按月結算；1～5 欄是還沒結算的上課日期，「起始日」欄會放進備註。</p>
     <p class="sub">Numbers 的檔案請先轉成 Excel：Mac 選「檔案 → 輸出至 → Excel」，iPhone／iPad 按「⋯ → 匯出 → Excel」。匯入前會先讓你確認。</p>
     <button class="wide top" data-act="import">選擇名冊檔案</button></div>`;
+}
+
+// ── 簽到 iPad ──
+let resetCode = { key: '', code: '' };
+function checkinSettings() {
+  const ck = state.settings.checkin;
+  if (!state.students.length) return `<h2>簽到 iPad</h2>
+  <div class="card"><p>這台要給學生簽到用嗎？先在老師 iPhone 的「設定 → 簽到 iPad」按「產生簽到名單」，用 AirDrop 傳到這台，再按下面的按鈕選那個檔案。</p>
+    <p class="sub">設定後這台只能簽到，其他功能要輸入老師密碼。</p><button class="wide top" data-act="kiosk-setup">設成簽到 iPad</button></div>`;
+  if (ck?.key && resetCode.key !== ck.key) K.resetCode(ck.key).then(c => { resetCode = { key: ck.key, code: c }; const el = $('#rcode'); if (el) el.textContent = c; });
+  return `<h2>簽到 iPad</h2>
+  <div class="card"><p>學生在 iPad 上點名字、手寫簽名，iPhone 掃 iPad 上的 QR code 就能把簽到記成出席。</p>
+    <p class="sub">1. 按「產生簽到名單」，用 AirDrop 傳到 iPad，在 iPad 的鋼琴課 App 匯入。新增學生、改上課時間或調課後，再傳一次。<br>2. 下課後在「今日」按「讀取 iPad 簽到」，掃 iPad 右下角的 QR code。<br>名單只有學生名字和上課時間，沒有學費和家長資料；簽名只存在 iPad。</p>
+    <div class="btns top"><button data-act="roster-file">產生簽到名單</button>${ck?.key ? '<button data-act="scan">讀取 iPad 簽到</button>' : ''}</div>
+    ${ck?.key ? `<details><summary>iPad 忘記老師密碼</summary><p>在 iPad 輸入密碼的畫面按「忘記密碼」，再輸入重設碼：</p><p class="big num" id="rcode">${resetCode.key === ck.key ? resetCode.code : '…'}</p><p class="sub">重設碼不要讓學生看到。簽到紀錄和簽名都會保留。</p></details>` : ''}</div>`;
+}
+async function rosterFile() {
+  const ck = state.settings.checkin ||= {}, t = today(), rid = K.newRid();
+  ck.key ||= K.newKey();
+  const r = K.rosterOf(state, t, ck.key, rid);
+  ck.rosters = Object.fromEntries([...Object.entries(ck.rosters || {}).slice(-9), [rid, r.students.map(s => s.id)]]);
+  if (!persist()) return;
+  const file = new File([JSON.stringify(r)], `鋼琴課簽到名單-${t}.json`, { type: 'application/json' });
+  try {
+    if (matchMedia('(pointer: coarse)').matches && navigator.canShare?.({ files: [file] })) await navigator.share({ files: [file] });
+    else download(file);
+    toast('請在 iPad 匯入這個名單'); render();
+  } catch (e) { if (e.name !== 'AbortError') toast('無法分享，請再試一次'); }
+}
+// 掃 iPad 上的 QR code。資料多時 iPad 會輪流顯示好幾張，全部掃到才算完成
+let scan = null;
+async function scanForm() {
+  openSheet('scan', `<h1>讀取 iPad 簽到</h1><p class="sub gap">把 iPhone 對準 iPad 簽到畫面右下角的 QR code，點一下可以放大。</p>
+  <div class="cam"><video playsinline muted autoplay></video></div><p class="top" id="scanst" role="status">正在開啟相機…</p>
+  <button type="button" class="link" data-act="checkin-file">相機不能用？改選簽到檔</button>
+  <div class="foot btns"><button type="button" data-act="close">取消</button></div>`);
+  const col = K.collector(), video = $('video', sheet), st = $('#scanst');
+  let stream;
+  try {
+    if (!self.jsQR) await import('./vendor/jsQR.js');
+    stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' }, audio: false });
+  } catch { st.textContent = '無法開啟相機。請在 iPhone 設定允許使用相機，或改選簽到檔。'; return; }
+  if (!sheet.open || $('form', sheet)?.dataset.form !== 'scan') return stream.getTracks().forEach(t => t.stop());
+  scan = { stream }; video.srcObject = stream; await video.play().catch(() => {});
+  st.textContent = '對準 QR code…';
+  const cv = document.createElement('canvas'), g = cv.getContext('2d', { willReadFrequently: true });
+  const tick = async () => {
+    if (!scan || scan.stream !== stream) return;
+    if (video.videoWidth) {
+      const k = Math.min(1, 900 / Math.max(video.videoWidth, video.videoHeight));
+      cv.width = video.videoWidth * k; cv.height = video.videoHeight * k; g.drawImage(video, 0, 0, cv.width, cv.height);
+      const hit = self.jsQR(g.getImageData(0, 0, cv.width, cv.height).data, cv.width, cv.height, { inversionAttempts: 'dontInvert' });
+      if (hit) {
+        const r = col.add(Uint8Array.from(hit.binaryData));
+        if (r === 'bad') st.textContent = '這不是簽到 iPad 的 QR code';
+        else if (r === 'more') st.textContent = `已讀到 ${col.got}／${col.total} 張，繼續對準…`;
+        else { stopScan(); navigator.vibrate?.(60); return gotBox(r); }
+      }
+    }
+    setTimeout(tick, 120);
+  };
+  tick();
+}
+function stopScan() { scan?.stream.getTracks().forEach(t => t.stop()); scan = null; }
+sheet.addEventListener('close', stopScan);
+async function gotBox(box) {
+  const ck = state.settings.checkin || {};
+  let out;
+  try { out = K.unpackRecs(await K.unseal(ck.key, box), ck.rosters); }
+  catch { sheet.close(); return alert('這台 iPad 不是跟這支 iPhone 配對的，讀不出來。\n請按「設定 → 簽到 iPad → 產生簽到名單」，重新傳到 iPad 匯入。'); }
+  if (out.unknown) { sheet.close(); return alert('iPad 的簽到名單太舊了。請在「設定 → 簽到 iPad」按「產生簽到名單」，重新傳到 iPad 匯入後再讀取。'); }
+  checkinForm(K.planCheckins(state, out.recs, today()));
+}
+async function readCheckinFile(f) {
+  let box;
+  try { const o = JSON.parse(await f.text()); if (o.kind !== K.RECS) throw 0; box = K.unb64(o.data); }
+  catch { return alert('這不是簽到檔。'); }
+  gotBox(box);
+}
+const signer = r => `${C.shortDate(r.date)}（${C.WEEK[C.weekdayOf(r.date)]}）<span class="num">${r.at}</span> ${r.by === 'parent' ? '家長代簽' : '本人簽到'}`;
+function checkinForm(plans) {
+  const todo = plans.map((p, i) => [p, i]).filter(([p]) => p.act === 'present' || p.act === 'add'), rest = plans.filter(p => p.act === 'skip' || p.act === 'sign');
+  if (!plans.length) { sheet.close(); return toast('沒有新的簽到'); }
+  openSheet('checkins', `<h1>核對簽到</h1><p class="sub gap">勾選的會記為出席並計費。老師已經記錄過的課不會更改。</p>
+  ${todo.map(([p, i]) => `<label class="check card"><input type="checkbox" name="i" value="${i}" ${p.act === 'present' ? 'checked' : ''}><span class="grow"><strong>${esc(p.student.name)}</strong>　<span class="sub">${signer(p.rec)}</span>
+    ${p.act === 'add' ? '<br><span class="warn">這天沒有排課，勾選會加一堂出席</span>' : p.why ? `<br><span class="sub">${p.why}</span>` : ''}</span></label>`).join('') || '<p>沒有要新增的出席。</p>'}
+  ${rest.length ? `<h2>不會更改</h2>${rest.map(p => `<p class="sub">${esc(p.student?.name || '')}　${signer(p.rec)}：${p.why}</p>`).join('')}` : ''}
+  ${foot('確認')}`, { plans });
 }
 
 // ── 表單元件 ──
@@ -478,10 +571,18 @@ async function notifyForm(key) {
   openSheet('notify', `<h1>通知家長</h1><img class="preview" src="${notifyUrl}" alt="學費通知圖片">
   ${adj.length ? `<div class="btns gap">${adj.map(m => `<button type="button" data-act="adjust" data-id="${m.student.id}" data-back="${g.key}">${adj.length > 1 ? `調整${esc(m.student.name)}的金額` : '調整金額'}</button>`).join('')}</div>` : ''}
   <p class="sub">${can ? '按「分享圖片」後選 LINE，再選家長的聊天室。' : '按「下載圖片」，再到 LINE 傳給家長。'}</p>
+  ${state.settings.checkin?.key ? proofHint(g) : ''}
   <details><summary>文字版</summary><textarea name="msg" rows="12" aria-label="文字版通知">${esc(C.noticeText(n))}</textarea><button type="button" class="wide" data-act="copy">複製文字</button></details>
   <div class="btns top">${can ? '<button type="button" data-act="dl-notice">下載圖片</button>' : ''}<button type="button" data-act="told">標記已通知</button></div>
   ${can ? foot('分享圖片') : '<div class="foot btns"><button type="button" data-act="close">關閉</button><button type="button" class="primary" data-act="dl-notice">下載圖片</button></div>'}`,
   { month, bills: g.bills.map(b => ({ sid: b.student.id, type: b.type, amount: b.amount ?? null })) });
+}
+// 需要簽名佐證時，提醒老師到 iPad 產生簽到證明
+function proofHint(g) {
+  const ls = g.members.flatMap(m => [...(m.per?.charged || []), ...(m.pkg ? (m.pkg.after ? (m.pkg.needRenew ? m.pkg.billed : m.pkg.unpaid) : m.pkg.charged) : [])]).map(l => l.date).sort();
+  const names = g.members.map(m => m.student.name).join('、'), range = ls.length ? `${C.shortDate(ls[0])}～${C.shortDate(ls.at(-1))}` : '這段期間';
+  return `<label class="check"><input type="checkbox" data-proof>附簽名證明</label>
+  <p class="notice" data-proof-tip hidden>到 iPad 按右下角「老師」，輸入密碼，在「簽到證明」選 ${esc(names)}，日期 ${range}，產生後用 AirDrop 傳到這支 iPhone，再和這張通知一起傳給家長。${g.members.length > 1 ? '每位學生要各產生一張。' : ''}</p>`;
 }
 function bill(sid, month, type) { return state.bills[C.billKey(sid, month, type)] ||= {}; }
 function markTold() {
@@ -696,6 +797,10 @@ const forms = {
     }
     sheet.close(); save(); toast('已記錄收款');
   },
+  checkins(fd, d) {
+    const n = K.applyCheckins(state, d.plans, fd.getAll('i').map(Number), today());
+    sheet.close(); save(); toast(n ? `已記錄 ${n} 堂出席` : '已讀取簽到');
+  },
   async notify() {
     try { await navigator.share({ files: [notifyFile] }); markTold(); }
     catch (e) { if (e.name !== 'AbortError') toast('無法分享，請改用下載圖片'); }
@@ -788,6 +893,10 @@ const acts = {
   },
   async 'del-photo'({ v }) { if (!confirm('移除這張照片？')) return; try { await setPhoto(v, ''); render(); } catch { toast('移除失敗，請再試一次'); } },
   export: exportFiles,
+  scan: scanForm,
+  'roster-file': rosterFile,
+  'checkin-file'() { stopScan(); pickFile('.json,application/json', readCheckinFile); },
+  'kiosk-setup'() { pickFile('.json,application/json', f => Kiosk.setup(f, kioskUI, state.students.length > 0)); },
   import() { pickFile('.xlsx,.csv', readRoster); },
   restore() {
     pickFile('.json,application/json', async f => {
@@ -808,7 +917,7 @@ const acts = {
 };
 
 document.addEventListener('click', e => { const el = e.target.closest('[data-act]'); if (el && !el.disabled) acts[el.dataset.act](el.dataset, el); });
-document.addEventListener('submit', e => { e.preventDefault(); forms[e.target.dataset.form](new FormData(e.target), sheet._data || {}); });
+document.addEventListener('submit', e => { const f = forms[e.target.dataset.form]; if (!f) return; e.preventDefault(); f(new FormData(e.target), sheet._data || {}); });
 document.addEventListener('input', e => {
   const t = e.target;
   if (t.name === 'find') findList(t.value);
@@ -818,6 +927,7 @@ document.addEventListener('input', e => {
     if (t.name === 'packageFee') delete pf.dataset.auto;
     else if ('auto' in pf.dataset) pf.value = (+t.form.elements.fee.value || 0) * (+t.form.elements.packageSize.value || 0) || '';
   }
+  else if (t.matches('[data-proof]')) $('[data-proof-tip]', sheet).hidden = !t.checked;
   else if (t.matches('[data-color]')) applyTheme({ preset: 'custom', accent: $('[name=accent]').value, bg: $('[name=bg]').value });
 });
 document.addEventListener('keydown', e => {
@@ -842,17 +952,21 @@ document.addEventListener('change', e => {
   else if (form === 'settings') { state.settings[t.name] = t.value.trim(); if (persist()) toast('已儲存'); }
   else if (t.matches('[data-color]')) { state.settings.theme = { preset: 'custom', accent: $('[name=accent]').value, bg: $('[name=bg]').value }; applyTheme(); const y = scrollY; save(); scrollTo(0, y); }
 });
-addEventListener('storage', e => { if (e.key === KEY) { state = load(); if (sheet.open) sheet.close(); applyTheme(); render(); } });
+addEventListener('storage', e => { if (e.key === KEY && !Kiosk.active()) { state = load(); if (sheet.open) sheet.close(); applyTheme(); render(); } });
 document.addEventListener('visibilitychange', () => {
-  if (document.hidden || today() === lastToday) return;
+  if (document.hidden || today() === lastToday || Kiosk.active()) return;
   lastToday = today();
   checkAbsent();
   if (!sheet.open) { view = freshView(); render(); weekly(); } // 隔天再開，回到今日
 });
 
-applyTheme();
-checkAbsent();
-render();
-loadPhotos().then(() => { if (view.tab === 'today' || view.tab === 'settings') render(); }).catch(() => {}).finally(weekly);
+const kioskUI = { applyTheme, colors, toast, pickFile, download, esc };
+if (Kiosk.active()) Kiosk.start(kioskUI); // 簽到 iPad：只顯示簽到畫面
+else {
+  applyTheme();
+  checkAbsent();
+  render();
+  loadPhotos().then(() => { if (view.tab === 'today' || view.tab === 'settings') render(); }).catch(() => {}).finally(weekly);
+}
 navigator.storage?.persist?.();
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});

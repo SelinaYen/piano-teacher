@@ -7,7 +7,17 @@
 - `app.js`：畫面與操作
 - `theme.js`：佈景主題配色；`photos.js`：今日頁照片（IndexedDB）
 - `notice-image.js`：家長通知圖片；`xlsx.js`：Excel 匯出；`roster.js`：讀取名冊（Excel／CSV）批次新增學生
+- `checkin.js`：簽到 iPad 的配對加密、名單、QR code 資料格式與匯入規則（純邏輯）
+- `kiosk.js`：簽到 iPad 畫面（學生簽到、老師密碼、簽到證明、簽名備份）；`proof-image.js`：簽到證明圖片
+- `vendor/`：QR code 產生（qrcode-generator，MIT）與掃描（jsQR，Apache-2.0）
 - `sw.js`：離線使用
+
+## 簽到 iPad
+- iPhone「設定 → 簽到 iPad」產生簽到名單（只有名字與上課時間），AirDrop 到 iPad 匯入，並設定老師密碼
+- 學生點名字、手寫簽名（可選家長代簽）；簽名只存在 iPad，預設保留 12 個月
+- iPad 畫面角落的 QR code 是加密的簽到資料，iPhone 在「今日」按「讀取 iPad 簽到」掃描，核對後記為出席；老師已記錄的課不更改
+- 簽到以外的功能都要老師密碼；3 分鐘沒操作或切到背景自動鎖定；輸錯 5 次起要等待；忘記密碼用 iPhone 上的重設碼
+- 需要佐證時，在 iPad 產生簽到證明圖片，AirDrop 到 iPhone 後隨學費通知傳給家長
 
 ## 計費規則
 - 收費方式：按月結算，或每期 N 堂（上完再繳，或先繳）
