@@ -124,8 +124,9 @@ export async function recsFile(key, bytes) { return JSON.stringify({ kind: RECS,
 // ── iPhone 匯入：把簽到對到上課紀錄。老師自己記過的優先 ──
 const mins = t => t ? +t.slice(0, 2) * 60 + +t.slice(3) : null;
 export const recKey = x => `${x.sid}|${x.date}|${x.at}`;
+// later：之前看過但老師沒勾選的，仍會列出
 export function planCheckins(state, recs, today) {
-  const done = new Set(state.settings.checkin?.done || []), used = new Set(), out = [];
+  const done = new Set(state.settings.checkin?.done || []), later = new Set(state.settings.checkin?.later || []), used = new Set(), out = [];
   const sorted = [...recs].filter(x => !done.has(recKey(x))).sort((a, b) => (a.date + a.at).localeCompare(b.date + b.at));
   for (const rec of sorted) {
     if (out.some(p => recKey(p.rec) === recKey(rec))) continue;
@@ -144,9 +145,10 @@ export function planCheckins(state, recs, today) {
     else if (st === 'present') out.push({ rec, student: s, item, act: 'sign', why: '已記為出席' });
     else out.push({ rec, student: s, item, act: 'skip', why: `老師已記為${C.STATUS[st]}，保留` });
   }
+  for (const p of out) p.later = later.has(recKey(p.rec));
   return out;
 }
-// picked：老師勾選要記出席的那幾筆。所有看過的都記下來，下次不再列出
+// picked：老師勾選要記出席的那幾筆。記過出席和不用更改的下次不再列出；沒勾選的下次仍會列出
 export function applyCheckins(state, plans, picked, today) {
   const ck = state.settings.checkin ||= {};
   const sign = (l, rec) => Object.assign(l, { signedAt: rec.at, signedBy: rec.by });
@@ -161,6 +163,9 @@ export function applyCheckins(state, plans, picked, today) {
     } else if (p.act === 'add') { const l = C.newLesson(p.student, p.rec.date, p.rec.at, 'present'); sign(l, p.rec); state.lessons.push(l); n++; }
   });
   const old = C.addDays(today, -(WINDOW + 30));
-  ck.done = [...new Set([...(ck.done || []), ...plans.map(p => recKey(p.rec))])].filter(k => k.split('|')[1] >= old);
+  const left = plans.filter((p, i) => (p.act === 'present' || p.act === 'add') && !picked.includes(i)).map(p => recKey(p.rec));
+  const seen = plans.map(p => recKey(p.rec)).filter(k => !left.includes(k)), fresh = k => k.split('|')[1] >= old;
+  ck.done = [...new Set([...(ck.done || []), ...seen])].filter(fresh);
+  ck.later = [...new Set([...(ck.later || []), ...left])].filter(k => fresh(k) && !seen.includes(k));
   return n;
 }

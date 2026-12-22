@@ -74,7 +74,7 @@ test('QR code 產生後可以被掃描讀回', async () => {
   assert.deepEqual(self.jsQR(d, W, W).binaryData, [...part]);
 });
 
-test('匯入：未記錄、自動曠課改出席；老師記的保留；沒排課的可加課；看過的不再列出', () => {
+test('匯入：未記錄、自動曠課改出席；老師記的保留；沒排課的可加課；記過的不再列出、沒勾選的保留', () => {
   const s = mk(), A = s.students[0], B = s.students[1];
   s.settings.absentThru = '2026-12-16';
   const auto = Object.assign(C.newLesson(A, '2026-12-16', '16:00', 'absent', 'sa'), { auto: true });
@@ -95,7 +95,13 @@ test('匯入：未記錄、自動曠課改出席；老師記的保留；沒排�
   const today = s.lessons.find(l => l.date === '2026-12-23');
   assert.equal(today.status, 'present'); assert.equal(today.slotId, 'sa'); assert.equal(today.fee, 800);
   assert.ok(!s.lessons.some(l => l.date === '2026-12-18'));
+  // 沒勾選的下次仍列出（標示上次沒勾選），補勾後就不再列出
+  const again = K.planCheckins(s, recs, '2026-12-23');
+  assert.deepEqual(again.map(p => [p.rec.sid, p.rec.date, p.act, p.later]), [['b', '2026-12-18', 'add', true]]);
+  assert.equal(K.applyCheckins(s, again, [], '2026-12-23'), 0);
+  assert.equal(K.applyCheckins(s, K.planCheckins(s, recs, '2026-12-23'), [0], '2026-12-23'), 1);
   assert.equal(K.planCheckins(s, recs, '2026-12-23').length, 0);
+  assert.deepEqual(s.settings.checkin.later, []);
   // 已出席的課只補上簽到時間
   const s2 = mk(), p = C.newLesson(s2.students[0], '2026-12-16', '16:00', 'present', 'sa'); s2.lessons.push(p);
   const pl = K.planCheckins(s2, [recs[0]], '2026-12-20');

@@ -221,6 +221,7 @@ function vTeacher() {
     <label>學生<select name="sid" required><option value="">請選擇</option>${opts.map(s => `<option value="${s.id}">${esc(nameOf(s))}</option>`).join('')}</select></label>
     <div class="btns gap"><button type="button" data-k="range" data-v="${lm}">上個月</button><button type="button" data-k="range" data-v="${C.monthOf(d)}">這個月</button></div>
     <div class="cols"><label>從<input type="date" name="from" value="${lm}-01" required></label><label>到<input type="date" name="to" value="${C.monthEnd(lm)}" required></label></div>
+    <div id="noproof" role="status"></div>
     <button class="wide primary">產生簽到證明</button>
     <p class="sub top">產生後按「分享」選 AirDrop，傳到老師的 iPhone，再和學費通知一起傳給家長。</p></form>
   <h2>最近 30 天的簽到</h2>
@@ -249,6 +250,12 @@ async function makeProof(fd) {
   const sid = fd.get('sid'), from = fd.get('from'), to = fd.get('to'), s = student(sid);
   if (from > to) return ui.toast('開始日期要在結束日期之前');
   const recs = ks.recs.filter(x => x.sid === sid && x.date >= from && x.date <= to).sort((a, b) => (a.date + a.at).localeCompare(b.date + b.at));
+  const none = $('#noproof'); none.innerHTML = '';
+  if (!recs.length) {
+    const last = ks.recs.filter(x => x.sid === sid).map(x => x.date).sort().at(-1), m = last?.slice(0, 7);
+    none.innerHTML = `<div class="notice row between"><span>${esc(nameOf(s))} 在 ${from.replaceAll('-', '/')}～${to.replaceAll('-', '/')} 沒有簽到紀錄。${last ? `<br>最近一次簽到是 ${last.replaceAll('-', '/')}。` : '這位學生還沒有簽到過。'}</span>${last ? `<button type="button" class="link" data-k="range" data-v="${m}">改選 ${+m.slice(5)} 月</button>` : ''}</div>`;
+    return;
+  }
   const rows = [];
   for (const x of recs) {
     const v = await getSign(x.id).catch(() => ''); let img = null;
@@ -304,7 +311,7 @@ const acts = {
     passForm('reset');
   },
   lock,
-  range({ v }) { const f = $('[data-kform=proof]'); f.elements.from.value = v + '-01'; f.elements.to.value = C.monthEnd(v) < today() ? C.monthEnd(v) : today(); },
+  range({ v }) { const f = $('[data-kform=proof]'); f.elements.from.value = v + '-01'; f.elements.to.value = C.monthEnd(v) < today() ? C.monthEnd(v) : today(); $('#noproof').innerHTML = ''; },
   'dl-proof'() { ui.download(proofFile); ui.toast('已下載圖片'); },
   async 'share-proof'() { if (await share(proofFile)) sheet().close(); },
   async 'del-rec'({ id }) {

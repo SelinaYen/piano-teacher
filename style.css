@@ -176,6 +176,9 @@ body[data-tab=kiosk] main { max-width:900px; padding-bottom:calc(env(safe-area-i
 .kqr .sub { color:#555; }
 .kteach { flex:none; }
 canvas.pad { display:block; width:100%; height:260px; background:#fff; border:2px dashed var(--line); border-radius:12px; touch-action:none; margin:6px 0 12px; }
+.steps { margin:8px 0 12px; padding-left:1.4em; }
+.steps li { margin-bottom:4px; }
+.proof { height:96px; max-width:60%; object-fit:contain; border:1px solid var(--line); border-radius:6px; }
 .ksig { display:block; height:56px; max-width:100%; margin-top:6px; background:#fff; border:1px solid var(--line); border-radius:6px; }
 .cam { background:#000; border-radius:12px; overflow:hidden; aspect-ratio:3/4; max-height:56dvh; margin:0 auto; }
 .cam video { display:block; width:100%; height:100%; object-fit:cover; }

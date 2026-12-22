@@ -336,8 +336,11 @@ function vSettings() {
 
 // ── 簽到 iPad ──
 let resetCode = { key: '', code: '' };
+const isPhone = /iPhone|iPod|Android.*Mobile/.test(navigator.userAgent);
 function checkinSettings() {
   const ck = state.settings.checkin;
+  if (!state.students.length && isPhone) return `<h2>簽到 iPad</h2>
+  <div class="card"><p>可以讓學生在 iPad 上手寫簽名簽到。請先新增學生，這裡就會出現「產生簽到名單」，再把名單傳到 iPad。</p></div>`;
   if (!state.students.length) return `<h2>簽到 iPad</h2>
   <div class="card"><p>這台要給學生簽到用嗎？先在老師 iPhone 的「設定 → 簽到 iPad」按「產生簽到名單」，用 AirDrop 傳到這台，再按下面的按鈕選那個檔案。</p>
     <p class="sub">設定後這台只能簽到，其他功能要輸入老師密碼。</p><button class="wide top" data-act="kiosk-setup">設成簽到 iPad</button></div>`;
@@ -416,10 +419,20 @@ function checkinForm(plans) {
   const todo = plans.map((p, i) => [p, i]).filter(([p]) => p.act === 'present' || p.act === 'add'), rest = plans.filter(p => p.act === 'skip' || p.act === 'sign');
   if (!plans.length) { sheet.close(); return toast('沒有新的簽到'); }
   openSheet('checkins', `<h1>核對簽到</h1><p class="sub gap">勾選的會記為出席並計費。老師已經記錄過的課不會更改。</p>
-  ${todo.map(([p, i]) => `<label class="check card"><input type="checkbox" name="i" value="${i}" ${p.act === 'present' ? 'checked' : ''}><span class="grow"><strong>${esc(p.student.name)}</strong>　<span class="sub">${signer(p.rec)}</span>
-    ${p.act === 'add' ? '<br><span class="warn">這天沒有排課，勾選會加一堂出席</span>' : p.why ? `<br><span class="sub">${p.why}</span>` : ''}</span></label>`).join('') || '<p>沒有要新增的出席。</p>'}
+  ${todo.map(([p, i]) => `<label class="check card"><input type="checkbox" name="i" value="${i}" ${p.act === 'present' && !p.later ? 'checked' : ''}><span class="grow"><strong>${esc(p.student.name)}</strong>　<span class="sub">${signer(p.rec)}</span>
+    ${p.act === 'add' ? '<br><span class="warn">這天沒有排課，勾選會加一堂出席</span>' : p.why ? `<br><span class="sub">${p.why}</span>` : ''}${p.later ? '<br><span class="sub">上次沒有勾選</span>' : ''}</span></label>`).join('') || '<p>沒有要新增的出席。</p>'}
   ${rest.length ? `<h2>不會更改</h2>${rest.map(p => `<p class="sub">${esc(p.student?.name || '')}　${signer(p.rec)}：${p.why}</p>`).join('')}` : ''}
   ${foot('確認')}`, { plans });
+}
+// 按「確認」之後：記了哪些課、到哪裡看、簽名在哪裡
+function checkinsDone(plans, picked) {
+  const ok = plans.filter((p, i) => picked.includes(i)), left = plans.filter((p, i) => (p.act === 'present' || p.act === 'add') && !picked.includes(i)).length;
+  openSheet('checkins-done', `<h1>${ok.length ? `已記錄 ${ok.length} 堂出席` : '這次沒有新增出席'}</h1>
+  ${ok.length ? `<div class="card">${ok.map(p => `<p><strong>${esc(p.student.name)}</strong>　<span class="sub">${signer(p.rec)}</span></p>`).join('')}</div>
+  <p class="gap">到「今日」選那一天，或打開學生的上課紀錄，就能看到「iPad 簽到」的時間。</p>` : ''}
+  ${left ? `<p class="notice">有 ${left} 筆沒有勾選，下次讀取時還會列出。</p>` : ''}
+  <p class="sub">手寫簽名沒有傳過來，還在 iPad 上。家長需要看簽名時，到「學費 → 通知家長」，照「附上簽名證明」的步驟傳。</p>
+  <div class="foot btns"><button type="button" class="primary" data-act="close">知道了</button></div>`);
 }
 
 // ── 表單元件 ──
@@ -559,6 +572,8 @@ function pickStudent(id) {
 // ── 通知與收款 ──
 const group = key => C.feeGroups(state, view.month).find(g => g.key === key);
 let notifyFile = null, notifyUrl = '';
+let proofs = { key: '', files: [] }; // 這張通知要一起分享的簽到證明 {file, url}
+function setProofs(key, files = []) { for (const p of proofs.files) if (!files.includes(p)) URL.revokeObjectURL(p.url); proofs = { key, files }; }
 async function notifyForm(key) {
   const g = group(key), n = C.notice(state, g), month = view.month;
   const blob = await new Promise(ok => drawNotice(n, colors(state.settings.theme)).toBlob(ok, 'image/png'));
@@ -567,22 +582,33 @@ async function notifyForm(key) {
   notifyFile = new File([blob], `學費-${month}-${who}.png`, { type: 'image/png' });
   URL.revokeObjectURL(notifyUrl); notifyUrl = URL.createObjectURL(blob);
   const can = !!navigator.canShare?.({ files: [notifyFile] });
-  const adj = g.members.filter(m => m.per);
+  const adj = g.members.filter(m => m.per), pk = `${month}|${key}`;
+  if (proofs.key !== pk) setProofs(pk);
   openSheet('notify', `<h1>通知家長</h1><img class="preview" src="${notifyUrl}" alt="學費通知圖片">
   ${adj.length ? `<div class="btns gap">${adj.map(m => `<button type="button" data-act="adjust" data-id="${m.student.id}" data-back="${g.key}">${adj.length > 1 ? `調整${esc(m.student.name)}的金額` : '調整金額'}</button>`).join('')}</div>` : ''}
   <p class="sub">${can ? '按「分享圖片」後選 LINE，再選家長的聊天室。' : '按「下載圖片」，再到 LINE 傳給家長。'}</p>
   ${state.settings.checkin?.key ? proofHint(g) : ''}
   <details><summary>文字版</summary><textarea name="msg" rows="12" aria-label="文字版通知">${esc(C.noticeText(n))}</textarea><button type="button" class="wide" data-act="copy">複製文字</button></details>
   <div class="btns top">${can ? '<button type="button" data-act="dl-notice">下載圖片</button>' : ''}<button type="button" data-act="told">標記已通知</button></div>
-  ${can ? foot('分享圖片') : '<div class="foot btns"><button type="button" data-act="close">關閉</button><button type="button" class="primary" data-act="dl-notice">下載圖片</button></div>'}`,
+  ${can ? foot('<span id="sharen">分享圖片</span>') : '<div class="foot btns"><button type="button" data-act="close">關閉</button><button type="button" class="primary" data-act="dl-notice">下載圖片</button></div>'}`,
   { month, bills: g.bills.map(b => ({ sid: b.student.id, type: b.type, amount: b.amount ?? null })) });
+  paintProofs();
 }
-// 需要簽名佐證時，提醒老師到 iPad 產生簽到證明
+// 需要簽名佐證時：到 iPad 產生簽到證明，傳來後選圖片，和通知一次分享
 function proofHint(g) {
   const ls = g.members.flatMap(m => [...(m.per?.charged || []), ...(m.pkg ? (m.pkg.after ? (m.pkg.needRenew ? m.pkg.billed : m.pkg.unpaid) : m.pkg.charged) : [])]).map(l => l.date).sort();
-  const names = g.members.map(m => m.student.name).join('、'), range = ls.length ? `${C.shortDate(ls[0])}～${C.shortDate(ls.at(-1))}` : '這段期間';
-  return `<label class="check"><input type="checkbox" data-proof>附簽名證明</label>
-  <p class="notice" data-proof-tip hidden>到 iPad 按右下角「老師」，輸入密碼，在「簽到證明」選 ${esc(names)}，日期 ${range}，產生後用 AirDrop 傳到這支 iPhone，再和這張通知一起傳給家長。${g.members.length > 1 ? '每位學生要各產生一張。' : ''}</p>`;
+  const names = g.members.map(m => m.student.name).join('、'), range = !ls.length ? '這段期間' : ls[0] === ls.at(-1) ? C.shortDate(ls[0]) : `${C.shortDate(ls[0])}～${C.shortDate(ls.at(-1))}`;
+  const can = !!navigator.canShare?.({ files: [notifyFile] });
+  return `<div class="card top"><strong>附上簽名證明</strong><span class="sub">（家長需要時才用）</span>
+  <ol class="steps"><li>在 iPad 按右下角「老師」，輸入密碼。</li><li>「簽到證明」選 ${esc(names)}，日期選 ${range}，按「產生簽到證明」。${g.members.length > 1 ? '每位學生各產生一張。' : ''}</li><li>按「分享」選 AirDrop，傳到這支 iPhone。</li><li>${can ? '回到這裡選擇收到的圖片，就會和學費通知一起分享。' : '把收到的圖片和學費通知一起傳給家長。'}</li></ol>
+  ${can ? '<div id="proofs"></div><button type="button" class="wide" data-act="add-proof">選擇簽到證明圖片</button>' : ''}</div>`;
+}
+function paintProofs() {
+  const box = $('#proofs', sheet); if (!box) return;
+  const n = proofs.files.length;
+  box.innerHTML = proofs.files.map((p, i) => `<div class="row between"><img class="proof" src="${p.url}" alt="簽到證明 ${i + 1}"><button type="button" class="link danger" data-act="del-proof" data-i="${i}">移除</button></div>`).join('') + (n ? '<p class="sub gap">請確認是這位學生的簽到證明。</p>' : '');
+  $('[data-act=add-proof]', sheet).textContent = n ? '再選一張' : '選擇簽到證明圖片';
+  $('#sharen', sheet).textContent = n ? `分享 ${n + 1} 張圖片` : '分享圖片';
 }
 function bill(sid, month, type) { return state.bills[C.billKey(sid, month, type)] ||= {}; }
 function markTold() {
@@ -798,11 +824,14 @@ const forms = {
     sheet.close(); save(); toast('已記錄收款');
   },
   checkins(fd, d) {
-    const n = K.applyCheckins(state, d.plans, fd.getAll('i').map(Number), today());
-    sheet.close(); save(); toast(n ? `已記錄 ${n} 堂出席` : '已讀取簽到');
+    const picked = fd.getAll('i').map(Number);
+    K.applyCheckins(state, d.plans, picked, today());
+    save(); checkinsDone(d.plans, picked);
   },
   async notify() {
-    try { await navigator.share({ files: [notifyFile] }); markTold(); }
+    const files = [notifyFile, ...proofs.files.map(p => p.file)];
+    if (!navigator.canShare({ files })) return toast('無法一次分享，請先移除簽到證明，再分別傳送');
+    try { await navigator.share({ files }); setProofs(''); markTold(); }
     catch (e) { if (e.name !== 'AbortError') toast('無法分享，請改用下載圖片'); }
   },
 };
@@ -860,6 +889,14 @@ const acts = {
     const g = group(key), ls = C.toReview(state, g.members.map(m => m.student.id), g.month);
     if (ls.length) reviewForm(ls, key); else notifyForm(key);
   },
+  'add-proof'() {
+    pickFile('image/*', async f => {
+      const url = URL.createObjectURL(f), img = new Image(); img.src = url;
+      try { await img.decode(); } catch { URL.revokeObjectURL(url); return toast('這不是圖片，請重新選擇'); }
+      proofs.files.push({ file: f, url }); paintProofs();
+    });
+  },
+  'del-proof'({ i }) { setProofs(proofs.key, proofs.files.filter((_, k) => k !== +i)); paintProofs(); },
   'dl-notice'() { download(notifyFile); toast('已下載圖片'); },
   told: markTold,
   async copy() {
@@ -927,7 +964,6 @@ document.addEventListener('input', e => {
     if (t.name === 'packageFee') delete pf.dataset.auto;
     else if ('auto' in pf.dataset) pf.value = (+t.form.elements.fee.value || 0) * (+t.form.elements.packageSize.value || 0) || '';
   }
-  else if (t.matches('[data-proof]')) $('[data-proof-tip]', sheet).hidden = !t.checked;
   else if (t.matches('[data-color]')) applyTheme({ preset: 'custom', accent: $('[name=accent]').value, bg: $('[name=bg]').value });
 });
 document.addEventListener('keydown', e => {
